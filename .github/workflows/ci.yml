@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.compiler == 'clang' && 'clang++' || 'g++' }}
+          -DFTL_BUILD_TESTS=ON
+          -DFTL_BUILD_EXAMPLES=ON
+          -DFTL_BUILD_BENCHMARKS=ON
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j"$(nproc)"
+      - name: Quickstart
+        run: ./build/quickstart
+      - name: STL/CRT audit
+        run: sh Tests/audit_no_stl.sh
+      - name: Crypto reference check
+        run: python3 Tests/crypto_reference_check.py
+
+  safety-profile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure FTL_SAFETY_COMPILE
+        run: >
+          cmake -S . -B build-safety
+          -DCMAKE_BUILD_TYPE=Release
+          -DFTL_SAFETY_COMPILE=ON
+          -DFTL_BUILD_TESTS=ON
+          -DFTL_BUILD_EXAMPLES=OFF
+          -DFTL_BUILD_BENCHMARKS=OFF
+      - name: Memory + thread sanitizer passes
+        run: cmake --build build-safety --target ftl_safety_compile -j"$(nproc)"

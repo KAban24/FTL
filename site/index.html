@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FTL — Freestanding Template Library · v0.1.0-beta</title>
+<meta name="description" content="FTL — Freestanding Template Library (beta v0.1.0-beta): core C++20 release path ftl.hpp + ftl_core with zero SF overhead, optional ftl_sf.hpp SF layer with Debug trap, layer/namespace advisor SF-LAYER-XX and Release soft containment stability, FTL_SAFETY_COMPILE memory+thread safety profile, core Calculator/Battleship projects, STRESS_REPORT.md STL/stress comparison, lowercase-first containers, highload reactor, experimental crypto audit, native syscalls and engine math.">
+<meta name="theme-color" content="#101214">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='2' fill='%23181c20'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='11' font-weight='700' text-anchor='middle' fill='%239ccc65'%3EFTL%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="index">
+<a class="skip-link" href="#main" data-i18n="a11y.skip">Skip to content</a>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="index.html" aria-label="FTL">
+      <span class="brand-mark">FTL</span>
+      <span class="brand-text"><span class="brand-name">FTL</span><span class="brand-sub" data-i18n="brand.sub">Freestanding Template Library · v0.1.0-beta</span></span>
+    </a>
+    <nav class="nav" id="primary-nav" aria-label="Primary">
+      <a href="index.html" data-nav="index" data-i18n="nav.index">Overview</a>
+      <a href="docs.html" data-nav="docs" data-i18n="nav.docs">Docs</a>
+      <a href="benchmarks.html" data-nav="benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
+      <a href="lab.html" data-nav="lab" data-i18n="nav.lab">3D Lab</a>
+      <a href="roadmap.html" data-nav="roadmap" data-i18n="nav.roadmap">Roadmap</a>
+      <a href="community.html" data-nav="community" data-i18n="nav.community">Community</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" id="lang-toggle" type="button" aria-label="Switch language" data-i18n-aria="ui.lang"><span class="lang-opt" data-lang-opt="en">EN</span><span class="lang-sep">/</span><span class="lang-opt" data-lang-opt="ru">RU</span></button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle theme" data-i18n-aria="ui.theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.6 6.6 0 0 0 10.5 10.5z"/></svg>
+      </button>
+      <button class="icon-btn menu-btn" id="menu-toggle" type="button" aria-label="Menu" data-i18n-aria="ui.menu" aria-expanded="false" aria-controls="primary-nav"><span></span><span></span></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="page-head">
+    <div class="wrap">
+      <nav class="crumbs" aria-label="Breadcrumb"><span data-i18n="crumbs.ftl">FTL</span><span>/</span><span data-i18n="nav.index">Overview</span></nav>
+      <h1 class="page-title" data-i18n="index.title">FTL — Freestanding Template Library · v0.1.0-beta</h1>
+      <p class="page-lead" data-i18n="index.lead">FTL — Freestanding Template Library (beta v0.1.0-beta): Python-like developer simplicity with two release paths. Core max-speed path: #include "ftl.hpp" and link ftl_core — pure ftl:: with lowercase-first containers ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, print/input, conv/random/time helpers, core ftl::net networking and ftl::crypto, zero SF checks, contracts or logs. Optional SF crutch: ftl_sf.hpp + ftl adds checked containers, contracts, bilingual EN/RU diagnostics and Scheduler/parallel for prototypes, debugging and stable Release builds — Debug fails fast with ftl::Trap() and installs the layer/namespace advisor (SF-LAYER-01..12); Release SF holds bugs via soft containment for stability with EN/RU logs, false returns, thread-local OOB sink and ignored double-free so the program stays alive. Strict compile-time profile: cmake -DFTL_SAFETY_COMPILE=ON forces SF_SAFETY_LEVEL_HARD, defines FTL_SAFETY_COMPILE=1 and runs two nested Debug HARD sanitizer passes (memory ASan+UBSan+LSan, threads TSan, 41 tests each). Includes algorithms, experimental crypto with a 172294-check vector audit, native syscalls, OS wrappers and single-precision math. Zero STL/CRT in library and app code. Engineering manual and status report, not a product landing page.</p>
+      <div class="page-meta">
+        <span class="meta-item ok"><span class="dot"></span><span data-i18n="index.meta.beta">Beta v0.1.0-beta</span></span>
+        <span class="meta-item ok"><span class="dot"></span><span data-i18n="index.meta.verified">Linux x86-64 usermode verified</span></span>
+        <span class="meta-item">C++20 · -fno-exceptions -fno-rtti</span>
+        <span class="meta-item warn"><span class="dot"></span><span data-i18n="index.meta.crypto">Crypto: experimental, unaudited</span></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="index.eyebrow.features">Core advantages</p><h2 class="section-title" data-i18n="index.sec.features">What FTL gives you</h2></div>
+        <p class="section-note" data-i18n="index.note.features">Concrete engineering properties with links to the detailed manual pages. No marketing claims.</p>
+      </div>
+      <div class="feature-grid" id="index-features"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="index.eyebrow.status">Status</p><h2 class="section-title" data-i18n="index.sec.status">Project status</h2></div>
+        <p class="section-note" data-i18n="index.note.status">What is in tree, what has been executed on the verification host, and what remains experimental or unverified.</p>
+      </div>
+      <div id="index-status"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="index.eyebrow.start">Start here</p><h2 class="section-title" data-i18n="index.sec.quick">Quick start</h2></div>
+        <p class="section-note" data-i18n="index.note.quick">Core quick start with one include: copy quickstart.cpp using ftl.hpp and link CMake target ftl_core (mirrors Examples/QuickStart.cpp; core ftl::vector, ftl::string, ftl::conv, ftl::random, ftl::time::sleep::nano). CMake builds both ftl_core (zero SF) and ftl (optional SF layer); add ftl_sf.hpp only when you want SF checks, contracts, diagnostics, layer advisor or Scheduler/parallel. SF Debug = auto HARD fail-fast, Release = auto MEDIUM soft containment stability (Release SF holds bugs and keeps the program alive); optional -DSF_SAFETY_LEVEL=LIGHT|MEDIUM|HARD. Strict compile-time profile: cmake -S . -B build-safety -DFTL_SAFETY_COMPILE=ON; cmake --build build-safety -j forces SF_SAFETY_LEVEL_HARD, defines FTL_SAFETY_COMPILE=1 on ftl_core/ftl and runs ftl_safety_compile (nested Debug HARD memory ASan+UBSan+LSan and threads TSan passes, 41 tests each).</p>
+      </div>
+      <div class="quickstart-grid">
+        <div>
+          <p class="code-caption" data-i18n="index.cap.cmake">Configure ftl_core + ftl, tests, or the FTL_SAFETY_COMPILE two-pass profile</p>
+          <div class="code-card">
+            <div class="code-head"><span class="code-file">shell</span><button class="copy-btn" type="button" data-copy><span data-i18n="ui.copy">Copy</span></button></div>
+            <pre><code>cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug \
+    -DFTL_BUILD_TESTS=ON
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+cmake -S . -B build-safety -DFTL_SAFETY_COMPILE=ON
+cmake --build build-safety -j</code></pre>
+          </div>
+        </div>
+        <div>
+          <p class="code-caption" data-i18n="index.cap.program">Core quick start (ftl.hpp + ftl_core): ftl::vector, ftl::string, print, conv, random, time</p>
+          <div class="code-card">
+            <div class="code-head"><span class="code-file">quickstart.cpp</span><button class="copy-btn" type="button" data-copy><span data-i18n="ui.copy">Copy</span></button></div>
+            <pre><code>#include "ftl.hpp"
+
+int main() {
+    ftl::print("FTL — Freestanding Template Library (core release)");
+    ftl::vector&lt;int&gt; values;
+    for (int i = 1; i &lt;= 8; ++i) {
+        values.push_back(i * i);
+    }
+    ftl::print("values[7] =", values[7]);
+    ftl::string text = ftl::conv::ToString(values[7]);
+    int parsed = 0;
+    const bool ok = ftl::conv::TryParse&lt;int&gt;(text.c_str(), &amp;parsed);
+    ftl::print("converted:", text.c_str(), "parsed:", parsed, "ok:", ok);
+    ftl::random::Random rng(42u);
+    const ftl::Uint32 die = rng.RangeU32(1u, 6u);
+    ftl::print("die =", die, "token =", ftl::random::TokenString(16).c_str());
+    ftl::time::sleep::nano(100u);
+    ftl::time::sleep::milli(1u);
+    ftl::print("hello from ftl::time::sleep::nano(100)");
+    return 0;
+}</code></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="index.eyebrow.arch">Namespaces and headers</p><h2 class="section-title" data-i18n="index.sec.arch">Architecture map</h2></div>
+        <p class="section-note" data-i18n="index.note.arch">Every row links to the matching chapter of the API reference.</p>
+      </div>
+      <div id="index-arch"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="index.eyebrow.numbers">One noisy host</p><h2 class="section-title" data-i18n="index.sec.numbers">Latest measured numbers</h2></div>
+        <a class="link-btn" href="benchmarks.html" data-i18n="index.link.bench">All measurements and charts</a>
+      </div>
+      <div id="index-numbers"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="index.eyebrow.explore">Manual sections</p><h2 class="section-title" data-i18n="index.sec.explore">Where to go next</h2></div>
+      </div>
+      <div class="explore-list" id="index-explore"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="index.eyebrow.limits">Known boundaries</p><h2 class="section-title" data-i18n="index.sec.limits">Current limits</h2></div>
+        <p class="section-note" data-i18n="index.note.limits">Read these before treating any result or module as production-ready.</p>
+      </div>
+      <div id="index-limits"></div>
+    </div>
+  </section>
+</main>
+
+<footer class="page-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <span class="brand-mark">FTL</span>
+        <p data-i18n="footer.about">FTL — Freestanding Template Library (v0.1.0-beta): header-first C++20 runtime with two release paths — core ftl.hpp + ftl_core (ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, zero SF checks, contracts or logs) and optional ftl_sf.hpp + ftl SF layer (checked containers, smart pointers, bilingual EN/RU diagnostics, contracts, Scheduler/parallel; Debug fail-fast trap and layer/namespace advisor SF-LAYER-XX, Release SF holds bugs via soft containment for stability so the program stays alive). Includes print/input, conversion/random/time helpers, highload reactor server, algorithms, experimental crypto with 172294-check vector audit, native syscalls, OS wrappers and math. Zero STL/CRT outside Tests. Verified on Linux x86-64 usermode. Repository references: README.md, FOR_LLM.md, CRYPTO_AUDIT.md and STRESS_REPORT.md.</p>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.manual">Manual</span>
+        <a href="index.html" data-i18n="nav.index">Overview</a>
+        <a href="docs.html" data-i18n="nav.docs">Docs</a>
+        <a href="benchmarks.html" data-i18n="nav.benchmarks">Benchmarks</a>
+        <a href="lab.html" data-i18n="nav.lab">3D Lab</a>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.project">Project</span>
+        <a href="roadmap.html" data-i18n="nav.roadmap">Roadmap</a>
+        <a href="community.html" data-i18n="nav.community">Community</a>
+        <a href="community.html#telegram" data-i18n="footer.telegram">Telegram</a>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.status">Status</span>
+        <span data-i18n="footer.st1">Beta v0.1.0-beta · C++20 · -fno-exceptions -fno-rtti</span>
+        <span data-i18n="footer.st2">Verified: Linux x86-64 usermode</span>
+        <span data-i18n="footer.st3">Crypto: experimental, unaudited</span>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span data-i18n="footer.copy">FTL engineering manual</span>
+      <span data-i18n="footer.host">Measurements: one noisy host · indicative only</span>
+    </div>
+  </div>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

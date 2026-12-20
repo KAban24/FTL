@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FTL — Freestanding Template Library · roadmap</title>
+<meta name="description" content="FTL beta v0.1.0-beta roadmap: what is available now, what is being validated, and what is planned only — core ftl.hpp + ftl_core release path, optional ftl_sf.hpp SF stability layer, SF layer/namespace advisor SF-LAYER-01..12, FTL_SAFETY_COMPILE memory+thread safety profile, lowercase containers, core ftl::net highload reactor, Calculator/Battleship projects, STRESS_REPORT.md stress/safety matrix, crypto audit, kernel, firmware, RTOS/WASM and TLS boundaries.">
+<meta name="theme-color" content="#101214">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='2' fill='%23181c20'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='11' font-weight='700' text-anchor='middle' fill='%239ccc65'%3EFTL%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="roadmap">
+<a class="skip-link" href="#main" data-i18n="a11y.skip">Skip to content</a>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="index.html" aria-label="FTL">
+      <span class="brand-mark">FTL</span>
+      <span class="brand-text"><span class="brand-name">FTL</span><span class="brand-sub" data-i18n="brand.sub">Freestanding Template Library · v0.1.0-beta</span></span>
+    </a>
+    <nav class="nav" id="primary-nav" aria-label="Primary">
+      <a href="index.html" data-nav="index" data-i18n="nav.index">Overview</a>
+      <a href="docs.html" data-nav="docs" data-i18n="nav.docs">Docs</a>
+      <a href="benchmarks.html" data-nav="benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
+      <a href="lab.html" data-nav="lab" data-i18n="nav.lab">3D Lab</a>
+      <a href="roadmap.html" data-nav="roadmap" data-i18n="nav.roadmap">Roadmap</a>
+      <a href="community.html" data-nav="community" data-i18n="nav.community">Community</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" id="lang-toggle" type="button" aria-label="Switch language" data-i18n-aria="ui.lang"><span class="lang-opt" data-lang-opt="en">EN</span><span class="lang-sep">/</span><span class="lang-opt" data-lang-opt="ru">RU</span></button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle theme" data-i18n-aria="ui.theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.6 6.6 0 0 0 10.5 10.5z"/></svg>
+      </button>
+      <button class="icon-btn menu-btn" id="menu-toggle" type="button" aria-label="Menu" data-i18n-aria="ui.menu" aria-expanded="false" aria-controls="primary-nav"><span></span><span></span></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="page-head">
+    <div class="wrap">
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html" data-i18n="crumbs.ftl">FTL</a><span>/</span><span data-i18n="nav.roadmap">Roadmap</span></nav>
+      <h1 class="page-title" data-i18n="road.title">Roadmap and plans</h1>
+      <p class="page-lead" data-i18n="road.lead">A strict split between what exists in the tree today, what is being validated or hardened next, and what is planned only. Planned items are direction, not commitments; there are no dates or delivery promises here.</p>
+      <div class="page-meta">
+        <span class="meta-item ok"><span class="dot"></span><span data-i18n="road.meta.now">Linux x86-64 usermode verified now</span></span>
+        <span class="meta-item warn"><span class="dot"></span><span data-i18n="road.meta.warn">Plans are not code</span></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="road.eyebrow.avail">Present state</p><h2 class="section-title" data-i18n="road.sec.avail">Available now in the tree</h2></div>
+        <p class="section-note" data-i18n="road.note.avail">Modules exist as headers and sources; status reflects what has actually been compiled and executed on the verification host, not what was merely written.</p>
+      </div>
+      <div class="road-legend">
+        <span><span class="status-tag ok">available</span> <span data-i18n="road.legend.avail">In tree and exercised on Linux x86-64 usermode</span></span>
+        <span><span class="status-tag prog">validating</span> <span data-i18n="road.legend.prog">In tree, validation or hardening continues</span></span>
+        <span><span class="status-tag plan">planned</span> <span data-i18n="road.legend.plan">Design direction only — no shipped implementation</span></span>
+      </div>
+      <div id="road-status" class="stack-tight"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="road.eyebrow.prog">Next work</p><h2 class="section-title" data-i18n="road.sec.prog">In progress and validation</h2></div>
+        <p class="section-note" data-i18n="road.note.prog">Concrete work items that follow from current limitations. Order may change based on reproduced failures and community demand.</p>
+      </div>
+      <div class="road-list" id="road-progress"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="road.eyebrow.planned">Direction</p><h2 class="section-title" data-i18n="road.sec.planned">Planned work</h2></div>
+        <p class="section-note" data-i18n="road.note.planned">Architectural directions that are not implemented as finished subsystems today. Each card states what exists as a first step and what is still missing.</p>
+      </div>
+      <div class="notice warn">
+        <span class="notice-tag" data-i18n="road.warn.tag">No schedule</span>
+        <p data-i18n="road.warn.body">Nothing in this section is a release promise. Features enter the tree only when tests, failure paths and documentation exist; until then treat them as absent.</p>
+      </div>
+      <div class="road-list" id="road-planned"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="road.eyebrow.only">Explicit boundaries</p><h2 class="section-title" data-i18n="road.sec.only">Only in plans</h2></div>
+        <p class="section-note" data-i18n="road.note.only">Two areas people ask about most. They are listed separately so nobody mistakes plans for available software.</p>
+      </div>
+      <div class="road-list" id="road-only"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <div><p class="eyebrow" data-i18n="road.eyebrow.community">Priorities</p><h2 class="section-title" data-i18n="road.sec.community">Testing and community demands</h2></div>
+      </div>
+      <div class="two-col">
+        <div class="stack" id="road-community"></div>
+        <div class="cta-box">
+          <h2 data-i18n="road.cta.title">Reproduce first, then demand</h2>
+          <p data-i18n="road.cta.body">Roadmap order is driven by reproducible bug reports, sanitizer findings, benchmark reproductions and concrete API critiques. Bring failing cases and measured numbers to Telegram; see the community page for the checklist.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="community.html" data-i18n="road.cta.btn">Open test and report guide</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="page-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <span class="brand-mark">FTL</span>
+        <p data-i18n="footer.about">FTL — Freestanding Template Library (v0.1.0-beta): header-first C++20 runtime with two release paths — core ftl.hpp + ftl_core (ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, zero SF checks, contracts or logs) and optional ftl_sf.hpp + ftl SF layer (checked containers, smart pointers, bilingual EN/RU diagnostics, contracts, Scheduler/parallel; Debug fail-fast trap and layer/namespace advisor SF-LAYER-XX, Release SF holds bugs via soft containment for stability so the program stays alive). Includes print/input, conversion/random/time helpers, highload reactor server, algorithms, experimental crypto with 172294-check vector audit, native syscalls, OS wrappers and math. Zero STL/CRT outside Tests. Verified on Linux x86-64 usermode. Repository references: README.md, FOR_LLM.md, CRYPTO_AUDIT.md and STRESS_REPORT.md.</p>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.manual">Manual</span>
+        <a href="index.html" data-i18n="nav.index">Overview</a>
+        <a href="docs.html" data-i18n="nav.docs">Docs</a>
+        <a href="benchmarks.html" data-i18n="nav.benchmarks">Benchmarks</a>
+        <a href="lab.html" data-i18n="nav.lab">3D Lab</a>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.project">Project</span>
+        <a href="roadmap.html" data-i18n="nav.roadmap">Roadmap</a>
+        <a href="community.html" data-i18n="nav.community">Community</a>
+        <a href="community.html#telegram" data-i18n="footer.telegram">Telegram</a>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.status">Status</span>
+        <span data-i18n="footer.st1">Beta v0.1.0-beta · C++20 · -fno-exceptions -fno-rtti</span>
+        <span data-i18n="footer.st2">Verified: Linux x86-64 usermode</span>
+        <span data-i18n="footer.st3">Crypto: experimental, unaudited</span>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span data-i18n="footer.copy">FTL engineering manual</span>
+      <span data-i18n="footer.host">Measurements: one noisy host · indicative only</span>
+    </div>
+  </div>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

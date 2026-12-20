@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FTL — Freestanding Template Library · 3D lab</title>
+<meta name="description" content="FTL 3D scaling lab: interactive WebGL2/Canvas projection of parallel speedup, time index, memory overhead and optional SF layer safety tier metadata from measured 4-worker anchors; core ftl.hpp + ftl_core has zero SF overhead.">
+<meta name="theme-color" content="#101214">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='2' fill='%23181c20'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='11' font-weight='700' text-anchor='middle' fill='%239ccc65'%3EFTL%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="lab">
+<a class="skip-link" href="#main" data-i18n="a11y.skip">Skip to content</a>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="index.html" aria-label="FTL">
+      <span class="brand-mark">FTL</span>
+      <span class="brand-text"><span class="brand-name">FTL</span><span class="brand-sub" data-i18n="brand.sub">Freestanding Template Library · v0.1.0-beta</span></span>
+    </a>
+    <nav class="nav" id="primary-nav" aria-label="Primary">
+      <a href="index.html" data-nav="index" data-i18n="nav.index">Overview</a>
+      <a href="docs.html" data-nav="docs" data-i18n="nav.docs">Docs</a>
+      <a href="benchmarks.html" data-nav="benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
+      <a href="lab.html" data-nav="lab" data-i18n="nav.lab">3D Lab</a>
+      <a href="roadmap.html" data-nav="roadmap" data-i18n="nav.roadmap">Roadmap</a>
+      <a href="community.html" data-nav="community" data-i18n="nav.community">Community</a>
+    </nav>
+    <div class="header-actions">
+      <button class="icon-btn" id="lang-toggle" type="button" aria-label="Switch language" data-i18n-aria="ui.lang"><span class="lang-opt" data-lang-opt="en">EN</span><span class="lang-sep">/</span><span class="lang-opt" data-lang-opt="ru">RU</span></button>
+      <button class="icon-btn" id="theme-toggle" type="button" aria-label="Toggle theme" data-i18n-aria="ui.theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.6 6.6 0 0 0 10.5 10.5z"/></svg>
+      </button>
+      <button class="icon-btn menu-btn" id="menu-toggle" type="button" aria-label="Menu" data-i18n-aria="ui.menu" aria-expanded="false" aria-controls="primary-nav"><span></span><span></span></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="page-head">
+    <div class="wrap">
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html" data-i18n="crumbs.ftl">FTL</a><span>/</span><span data-i18n="nav.lab">3D Lab</span></nav>
+      <h1 class="page-title" data-i18n="lab.title">3D scaling lab</h1>
+      <p class="page-lead" data-i18n="lab.lead">A restrained WebGL2 field of worker columns with a Canvas 2D fallback. Threads, work volume, workload, executor mode and safety level drive the picture; safety levels apply to the optional SF layer, while core ftl.hpp + ftl_core has zero SF overhead. Numeric outputs are a projection calibrated to measured 4-worker points at 10M elements, not new measurements.</p>
+      <div class="page-meta">
+        <span class="meta-item ok"><span class="dot"></span><span data-i18n="lab.meta.backend">WebGL2 · Canvas 2D fallback</span></span>
+        <span class="meta-item" data-i18n="lab.meta.anchor">Anchors: current run, 4 workers, 10M elements</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="lab-layout">
+        <div class="viz-canvas-wrap" id="viz-wrap">
+          <canvas id="viz-canvas" aria-label="3D columns visualizing FTL parallel scaling"></canvas>
+          <div class="viz-badges">
+            <span class="viz-badge" id="viz-backend">WEBGL2</span>
+            <span class="viz-badge" id="viz-fps">60 FPS</span>
+          </div>
+          <div class="viz-hint" data-i18n="lab.hint">Drag to orbit · wheel to zoom</div>
+        </div>
+        <div class="panel lab-controls">
+          <div class="control">
+            <label for="viz-threads"><span data-i18n="lab.threads">Worker threads</span><output id="viz-threads-out">4</output></label>
+            <input type="range" id="viz-threads" min="1" max="24" step="1" value="4">
+            <div class="range-ends"><span>1</span><span>24</span></div>
+          </div>
+          <div class="control">
+            <label for="viz-elements"><span data-i18n="lab.elements">Elements</span><output id="viz-elements-out">10M</output></label>
+            <input type="range" id="viz-elements" min="0" max="1000" step="1" value="750">
+            <div class="range-ends"><span>10K</span><span>100M</span></div>
+          </div>
+          <div class="control">
+            <span class="control-block" data-i18n="lab.workload">Workload</span>
+            <div class="seg seg-full" id="viz-workload">
+              <button type="button" data-workload="light" data-i18n="lab.work.light">Light</button>
+              <button type="button" data-workload="heavy" class="active" data-i18n="lab.work.heavy">Heavy</button>
+              <button type="button" data-workload="reduce" data-i18n="lab.work.reduce">Reduce</button>
+            </div>
+          </div>
+          <div class="control">
+            <span class="control-block" data-i18n="lab.mode">Executor mode</span>
+            <div class="seg seg-full" id="viz-mode">
+              <button type="button" data-mode="static" class="active" data-i18n="lab.mode.static">Static</button>
+              <button type="button" data-mode="dynamic" data-i18n="lab.mode.dynamic">Dynamic</button>
+              <button type="button" data-mode="guided" data-i18n="lab.mode.guided">Guided</button>
+            </div>
+          </div>
+          <div class="control">
+            <span class="control-block" data-i18n="lab.safety">Safety level</span>
+            <div class="seg seg-full" id="viz-safety">
+              <button type="button" data-safety="0" class="active" data-i18n="lab.safety.light">LIGHT</button>
+              <button type="button" data-safety="1" data-i18n="lab.safety.medium">MEDIUM</button>
+              <button type="button" data-safety="2" data-i18n="lab.safety.hard">HARD</button>
+            </div>
+          </div>
+          <div class="controls-foot">
+            <button class="btn btn-sm" id="viz-reset" type="button" data-i18n="lab.reset">Reset view</button>
+            <span class="micro" data-i18n="lab.note">Projection calibrated to 4-worker current-run points at 10M; not a fresh benchmark. Safety metadata applies to the optional SF layer; core ftl.hpp + ftl_core has zero SF overhead.</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-head" id="lab-metrics-head">
+        <div><p class="eyebrow" data-i18n="lab.eyebrow.outputs">Projected outputs</p><h2 class="section-title" data-i18n="lab.sec.outputs">Model outputs for the selected point</h2></div>
+        <p class="section-note" data-i18n="lab.note.outputs">Only the 4-worker 10M anchors are measured. Thread scaling, time index and footprints are computed from them.</p>
+      </div>
+      <div class="metric-grid" id="viz-metrics"></div>
+      <p class="viz-note" id="viz-safety-note"></p>
+      <p class="viz-note" id="viz-saturation-note"></p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="notice warn">
+        <span class="notice-tag" data-i18n="lab.disc.tag">Model boundary</span>
+        <div>
+          <p data-i18n="lab.disc.p1">Projected speedup for other thread counts follows a saturating curve through 1.0× at one worker and the measured 4-worker anchor. It does not model cache topology, thermal throttling or host noise.</p>
+          <p data-i18n="lab.disc.p2">At 100M elements measured speedups fall below the 10M anchor for light work and reduce (see Benchmarks). The lab keeps the 10M anchor and prints the measured 100M saturation values when elements exceed 20M so the projection is not mistaken for a measurement.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="page-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <span class="brand-mark">FTL</span>
+        <p data-i18n="footer.about">FTL — Freestanding Template Library (v0.1.0-beta): header-first C++20 runtime with two release paths — core ftl.hpp + ftl_core (ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, zero SF checks, contracts or logs) and optional ftl_sf.hpp + ftl SF layer (checked containers, smart pointers, bilingual EN/RU diagnostics, contracts, Scheduler/parallel; Debug fail-fast trap and layer/namespace advisor SF-LAYER-XX, Release SF holds bugs via soft containment for stability so the program stays alive). Includes print/input, conversion/random/time helpers, highload reactor server, algorithms, experimental crypto with 172294-check vector audit, native syscalls, OS wrappers and math. Zero STL/CRT outside Tests. Verified on Linux x86-64 usermode. Repository references: README.md, FOR_LLM.md, CRYPTO_AUDIT.md and STRESS_REPORT.md.</p>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.manual">Manual</span>
+        <a href="index.html" data-i18n="nav.index">Overview</a>
+        <a href="docs.html" data-i18n="nav.docs">Docs</a>
+        <a href="benchmarks.html" data-i18n="nav.benchmarks">Benchmarks</a>
+        <a href="lab.html" data-i18n="nav.lab">3D Lab</a>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.project">Project</span>
+        <a href="roadmap.html" data-i18n="nav.roadmap">Roadmap</a>
+        <a href="community.html" data-i18n="nav.community">Community</a>
+        <a href="community.html#telegram" data-i18n="footer.telegram">Telegram</a>
+      </div>
+      <div class="footer-col">
+        <span class="footer-title" data-i18n="footer.status">Status</span>
+        <span data-i18n="footer.st1">Beta v0.1.0-beta · C++20 · -fno-exceptions -fno-rtti</span>
+        <span data-i18n="footer.st2">Verified: Linux x86-64 usermode</span>
+        <span data-i18n="footer.st3">Crypto: experimental, unaudited</span>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span data-i18n="footer.copy">FTL engineering manual</span>
+      <span data-i18n="footer.host">Measurements: one noisy host · indicative only</span>
+    </div>
+  </div>
+</footer>
+<script src="app.js"></script>
+<script src="lab.js"></script>
+</body>
+</html>
