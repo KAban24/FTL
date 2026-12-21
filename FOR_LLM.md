@@ -1,6 +1,6 @@
 # FTL for AI agents (compact contract)
 
-FTL = **Freestanding Template Library** (C++20, beta v0.3.0-beta). Read this
+FTL = **Freestanding Template Library** (C++20, beta v0.4.0-beta). Read this
 first; do not re-derive APIs from memory. If something is not listed here,
 inspect the header before using it.
 
@@ -358,7 +358,7 @@ Crypto is **experimental**; do not claim production TLS. See `CRYPTO_AUDIT.md`.
 - CMake `-DFTL_SAFETY_COMPILE=ON`: forces SF HARD, defines
   `FTL_SAFETY_COMPILE=1` (config errors if SF tier != HARD), builds two nested
   Debug HARD passes via `Tools/SafetyCompile.cmake`/target `ftl_safety_compile`
-  (also ALL): ASan+UBSan+LSan memory pass and TSan thread pass, 46 tests each.
+  (also ALL): ASan+UBSan+LSan memory pass and TSan thread pass, 47 tests each.
 - `traits.hpp`: no GCC-version-fragile `__is_array/function/object/destructible/
   convertible` builtins; SFINAE implementations; compile freestanding
   `-nostdinc++` verified.
@@ -394,22 +394,23 @@ cmake -S . -B build-hard -DCMAKE_BUILD_TYPE=Release -DSF_SAFETY_LEVEL=HARD
 # Full safety profile: compile-time HARD + memory+thread sanitizer passes
 cmake -S . -B build-safety -DCMAKE_BUILD_TYPE=Release -DFTL_SAFETY_COMPILE=ON
 cmake --build build-safety --target ftl_safety_compile -j
-# SIMD caps (default AVX2 = 256-bit runtime-dispatched; AVX-512 never emitted)
+# SIMD caps (default AVX2 = 256-bit runtime-dispatched; AVX-512 only via explicit FTL_SIMD_FUN_512/ALL_512 annotations)
 cmake -S . -B build-sse2 -DCMAKE_BUILD_TYPE=Release -DFTL_SIMD_LEVEL=SSE2
 cmake -S . -B build-scalar -DCMAKE_BUILD_TYPE=Release -DFTL_SIMD_LEVEL=SCALAR
 ```
 
 - Examples: `Examples/QuickStart.cpp`, `Examples/Calculator.cpp` (expression REPL/parser; `--smoke`/`--eval`/`--bench`), `Examples/Battleship.cpp` (console game; `--smoke`/`--bench N`). STL game baseline `Tests/BattleshipStl.cpp`.
 - Stress/Safety compare: `Tests/StressCompare.cpp` (`-DSTRESS_VARIANT_CORE|SF|STL`, `-DSTRESS_LABEL=...`), `Tests/StressSafetyProbe.cpp` (`-DPROBE_FTL_CORE|PROBE_FTL_SF|PROBE_STL`), `Tests/StressCompare.rs` (uncompiled, rustc absent), report `STRESS_REPORT.md` (FTL core/SF tiers vs STL/hardened STL; honest caveats: FTL core ASan misses custom allocator redzones).
-- 46 CTest targets incl core (`core_containers_test`, `core_network_test`, `core_crypto_test`, `core_no_sf_audit`), `forensics_test`, `stl_bridge_test`, `freestanding_probe`, `platform_matrix_test` + `no_stl_audit` + `crypto_vector_test`; benchmarks:
+- 47 CTest targets incl core (`core_containers_test`, `core_network_test`, `core_crypto_test`, `core_no_sf_audit`), `forensics_test`, `stl_bridge_test`, `freestanding_probe`, `platform_matrix_test` + `no_stl_audit` + `crypto_vector_test`; benchmarks:
   `framework_bench`, `parallel_bench`, `math_bench`, `algorithms_bench`,
   `nt_bench`, `reactor_bench`.
 - `sh Tests/audit_no_stl.sh` (outside Tests/Bridge must be zero `std::`/std headers; library/app code must not include Bridge; freestanding core zero undefined libc symbols).
 - `sh Tools/run_simd_matrix.sh` (builds/tests GCC+Clang x `FTL_SIMD_LEVEL=SCALAR|SSE2|AVX2`;
-  CMake default is `AVX2`, i.e. runtime-dispatched 256-bit AVX2 max, AVX-512 never
-  emitted; direct compile accepts `-DFTL_SIMD_MAX_LEVEL=0|1|2`; default binary
-  keeps CPUID dispatch + scalar/SSE2 fallbacks for older CPUs on the same OS;
-  no global `-mavx2`/`-march=native`, only per-function target attributes).
+  CMake default is `AVX2`, i.e. runtime-dispatched 256-bit AVX2 max; AVX-512 is
+  never emitted automatically, only explicit `FTL_SIMD_FUN_512`/`FTL_SIMD_FUN_ALL_512`
+  function annotations opt in; direct compile accepts `-DFTL_SIMD_MAX_LEVEL=0|1|2`;
+  default binary keeps CPUID dispatch + scalar/SSE2 fallbacks for older CPUs on
+  the same OS; no global `-mavx2`/`-march=native`, only per-function target attributes).
 - `sh Tests/audit_core_no_sf.sh` (GCC+Clang): `ftl.hpp` graph zero SF
   headers/machinery; core probe links only `allocator.cpp mt.cpp` and has zero
   SF symbols. CMake targets: `ftl_core` release core, `ftl` SF layer on top.
@@ -424,6 +425,19 @@ cmake -S . -B build-scalar -DCMAKE_BUILD_TYPE=Release -DFTL_SIMD_LEVEL=SCALAR
 
 ## STL bridge, extreme benchmarks and portability probes (2026-12-21)
 
+- **Forced SIMD function macros (`vectorize.hpp`, v0.4.0-beta):** place before a
+  function definition: `FTL_SIMD_FUN_128` (SSE2), `FTL_SIMD_FUN_256` (AVX2),
+  `FTL_SIMD_FUN_512` (AVX-512 explicit opt-in, prefer-vector-width=512),
+  `FTL_SIMD_FUN_ALL` (`target_clones("default","sse4.2","avx","avx2")`),
+  `FTL_SIMD_FUN_ALL_512` (plus `"avx512f"`). GCC adds
+  `optimize("O3","tree-vectorize","tree-slp-vectorize")`; Clang uses -O2/-O3
+  vectorization (add `FTL_IVDEP`/`FTL_VECTORIZE_LOOP_BEGIN` around hot loops).
+  `FTL_SIMD_MAX_LEVEL` caps: level 2 default (256-bit library max; `_512`/`ALL_512`
+  explicit opt-in), level 1 clamps to 128-bit, level 0 no-ops. `target_clones`
+  multiversioning requires hosted Linux x86 GCC/Clang and is disabled (plain
+  functions) under ThreadSanitizer (`__SANITIZE_THREAD__`); elsewhere `ALL*`
+  degrades to a plain function and fixed targets degrade to no-ops off x86.
+  Test: `simd_fun_test`; `Tools/run_simd_matrix.sh` includes it.
 - **STL bridge (opt-in boundary header, NOT included by `ftl.hpp`/`ftl_sf.hpp`):**
   `Bridge/StlBridge.hpp`, namespace `ftl::bridge`:
   `toFtl`/`toStl`/`moveToFtl`/`moveToStl` for `std::vector`, `std::string`,

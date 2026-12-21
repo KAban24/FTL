@@ -1,8 +1,8 @@
 # FTL Stress and Safety Comparison Report
 
-Date: 2026-12-21 (v0.3.0 extreme suite added; v0.2.0 core/STL rerun and 2026-12-20 full 7-variant matrix retained)
-Repository: FTL (`v0.3.0-beta`)
-Baseline: FTL v0.3.0-beta (stress matrix baseline v0.2.0-beta). Scope of this report: `Tests/StressCompare.cpp`, `Tests/StressSafetyProbe.cpp`, `Tests/StressCompare.rs`, `STRESS_REPORT.md`.
+Date: 2026-12-21 (v0.4.0 extreme suite added; v0.2.0 core/STL rerun and 2026-12-20 full 7-variant matrix retained)
+Repository: FTL (`v0.4.0-beta`)
+Baseline: FTL v0.4.0-beta (stress matrix baseline v0.2.0-beta). Scope of this report: `Tests/StressCompare.cpp`, `Tests/StressSafetyProbe.cpp`, `Tests/StressCompare.rs`, `STRESS_REPORT.md`.
 
 ## 1. Summary
 
@@ -281,7 +281,7 @@ sh Tools/platform_matrix.sh
 - Allocator uses `mmap`/`mremap`/`madvise` on Linux and per-thread segment caches; large headers are 128-byte aligned to avoid 4K aliasing.
 - `sys.hpp` uses raw `syscall` on x86-64/aarch64 for ABI-critical calls; `time::now_ns()` maps a calibrated hardware counter to the monotonic epoch only when calibration is marked stable (seqlock-published scale+offset pair, bracketed-midpoint frequency/anchor calibration, monotonic continuity clamp on recalibration) with a raw OS monotonic clock fallback. Freestanding (`FTL_SYS_FREESTANDING`) disables hardware calibration and `now_ns()` stays bounded (no spin); `ExitProcess` checks freestanding before raw-syscall Linux. Per-OS `ClockMonotonic` IDs are defined for Darwin (6), FreeBSD/DragonFly (4), NetBSD/OpenBSD (3), Linux (1). Measured drift vs raw monotonic over 0.5 s: ~15 ppm; concurrent `Calibrate()`/reader probe reported 0 backward jumps.
 - Reactor supports io_uring, epoll, kqueue, poll and select with compile-time backend selection; Linux builds exercise epoll/io_uring.
-- SIMD is runtime-dispatched AVX2 (256-bit max, AVX-512 never emitted) with CPUID checks and scalar/SSE2 fallbacks so one default binary covers older and newer x86-64 CPUs on the same OS. CMake `FTL_SIMD_LEVEL=SCALAR|SSE2|AVX2` (default `AVX2`) caps compiled ISA; direct builds accept `FTL_SIMD_MAX_LEVEL=0|1|2` and legacy `SF_CRYPTO_DISABLE_SIMD`/`FTL_MEM_DISABLE_AVX2`/`FTL_MA_DISABLE_AVX2`. Verified via `Tools/run_simd_matrix.sh` (GCC+Clang x SCALAR/SSE2/AVX2 selected core/SF/math/crypto tests all pass); `objdump` check on Clang test binaries: SCALAR/SSE2 0 `ymm`, AVX2 has `ymm`, 0 `zmm` in all levels. Default AVX2-built Clang binaries also pass under `qemu-x86_64 -cpu qemu64` and `-cpu Nehalem` (no AVX2): `core_containers_test`, `crypto_vector_test` 172,304 checks, `math_test` 378,705 checks, `core_network_test` 5,711 checks. No global `-mavx2`/`-march=native` is passed; per-function target attributes plus CPUID checks keep one binary portable.
+- SIMD defaults to runtime-dispatched AVX2 (256-bit max, AVX-512 never emitted automatically — only explicit `FTL_SIMD_FUN_512`/`FTL_SIMD_FUN_ALL_512` annotations opt in) with CPUID checks and scalar/SSE2 fallbacks so one default binary covers older and newer x86-64 CPUs on the same OS. CMake `FTL_SIMD_LEVEL=SCALAR|SSE2|AVX2` (default `AVX2`) caps compiled ISA; direct builds accept `FTL_SIMD_MAX_LEVEL=0|1|2` and legacy `SF_CRYPTO_DISABLE_SIMD`/`FTL_MEM_DISABLE_AVX2`/`FTL_MA_DISABLE_AVX2`. Per-function forced vectorization macros in `vectorize.hpp`: `FTL_SIMD_FUN_128` (SSE2), `FTL_SIMD_FUN_256` (AVX2), `FTL_SIMD_FUN_512` (AVX-512 explicit opt-in, prefer-vector-width=512), `FTL_SIMD_FUN_ALL` (target_clones default/sse4.2/avx/avx2), `FTL_SIMD_FUN_ALL_512` (plus avx512f; both degrade to plain functions under TSan because TSan + ifunc target_clones segfaults, fixed targets still work); GCC adds optimize("O3","tree-vectorize","tree-slp-vectorize"), Clang uses translation-unit -O2/-O3 (optionally FTL_IVDEP/FTL_VECTORIZE_LOOP_BEGIN). `target_clones` runs on hosted Linux x86 GCC/Clang; elsewhere ALL degrades to plain. Verified via `Tools/run_simd_matrix.sh` (GCC+Clang x SCALAR/SSE2/AVX2 selected core/SF/math/crypto/SimdFun tests all pass); `objdump` check on Clang test binaries: SCALAR/SSE2 0 `ymm`, AVX2 has `ymm`, 0 `zmm` in all levels; `simd_fun_test`/probe confirms fixed 256 has `ymm`, fixed 512/all_512 AVX-512 clone has `zmm`, all_512 AVX2 clone has `ymm`, and ALL/ALL_512 resolvers exist. Default AVX2-built Clang binaries also pass under `qemu-x86_64 -cpu qemu64` and `-cpu Nehalem` (no AVX2): `core_containers_test`, `crypto_vector_test` 172,304 checks, `math_test` 378,705 checks, `core_network_test` 5,711 checks. No global `-mavx2`/`-march=native` is passed; per-function target attributes plus CPUID checks keep one binary portable.
 
 ### Android user-mode
 
@@ -345,7 +345,7 @@ Known constraints before claiming Windows support:
 3. Add per-BSD errno and mmap/clock backends and compile-time checks in `Tools/platform_matrix.sh` once sysroots are available.
 4. Add target-specific SIMD/atomic backends where needed (ARM NEON is not currently a separate backend; scalar fallback is correct but slower).
 
-## 10. Extreme FTL-vs-STL benchmark suite (v0.3.0)
+## 10. Extreme FTL-vs-STL benchmark suite (v0.4.0)
 
 Source: `Tests/Bench/` (`BenchMain`, `BenchHarness`, `BenchHft`, `BenchHighload`, `BenchGfx`, `BenchGui`, `BenchDrivers`, `BenchTorture`, `BenchSf`), driven by `Tools/run_extreme_matrix.sh` and summarized with `Tools/summarize_bench.py`. 33 cases: HFT 5, highload 6, gfx 6, GUI 3, drivers 4, torture 8 and SF matrix 1. Every case uses identical inputs, RNG/logical work and `ops`, requires bit-identical checksums, reports median ns/op over 7 trials with p50/p99/p99.9/max (plus per-op tails where applicable), and alternates FTL/STL trial order (ABBA).
 

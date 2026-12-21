@@ -18,7 +18,8 @@ using size_t = __SIZE_TYPE__;
 using ptrdiff_t = __PTRDIFF_TYPE__;
 
 // SIMD level configuration (0 = scalar/no explicit SIMD, 1 = SSE2/128-bit max,
-// 2 = AVX2/256-bit runtime-dispatched max; AVX-512 is never emitted).
+// 2 = AVX2/256-bit runtime-dispatched library max; AVX-512 only via explicit
+// FTL_SIMD_FUN_512/FTL_SIMD_FUN_ALL_512 function annotations).
 // 0 = скаляр, 1 = SSE2/128 бит, 2 = AVX2/256 бит с runtime-диспетчеризацией.
 #ifndef FTL_SIMD_MAX_LEVEL
 # define FTL_SIMD_MAX_LEVEL 2

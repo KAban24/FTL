@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(FTL VERSION 0.3.0 LANGUAGES CXX)
+project(FTL VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,7 +37,7 @@ if(FTL_OPTIMIZE_FOR_SIZE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_link_options(-flto)
 endif()
 
-set(FTL_SIMD_LEVEL "AVX2" CACHE STRING "Maximum SIMD ISA level: SCALAR (no explicit SIMD), SSE2 (128-bit), AVX2 (256-bit runtime-dispatched; AVX-512 is never emitted)")
+set(FTL_SIMD_LEVEL "AVX2" CACHE STRING "Maximum SIMD ISA level: SCALAR (no explicit SIMD), SSE2 (128-bit), AVX2 (256-bit runtime-dispatched; AVX-512 only via explicit FTL_SIMD_FUN_512/ALL_512 opt-in)")
 set_property(CACHE FTL_SIMD_LEVEL PROPERTY STRINGS SCALAR SSE2 AVX2)
 string(TOUPPER "${FTL_SIMD_LEVEL}" FTL_SIMD_LEVEL_UPPER)
 if(NOT FTL_SIMD_LEVEL_UPPER STREQUAL "SCALAR" AND
@@ -193,6 +193,7 @@ if(FTL_BUILD_TESTS)
     ftl_add_test(parallel_test Tests/ParallelTest.cpp)
     ftl_add_test(math_core_geo_test Tests/MathCoreGeoTest.cpp)
     ftl_add_test(math_test Tests/MathTest.cpp)
+ ftl_add_core_test(simd_fun_test Tests/SimdFunTest.cpp)
     ftl_add_test(network_codec_test Tests/NetworkCodecTest.cpp)
     ftl_add_test(algorithms_test Tests/AlgorithmsTest.cpp)
     ftl_add_test(os_process_test Tests/OsProcessTest.cpp)

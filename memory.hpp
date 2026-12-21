@@ -780,6 +780,7 @@ inline constexpr Size Avx2ScanThreshold =
     static_cast<Size>(FTL_MEM_AVX2_SCAN_THRESHOLD);
 
 FTL_MEM_INTERNAL_TARGET_AVX2
+__attribute__((noinline))
 inline void CopyAvx2(Byte* dst, const Byte* src, Size count) noexcept {
     if (count == 0) {
         return;
