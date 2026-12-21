@@ -7,7 +7,36 @@
 #include "../traits.hpp"
 #include "../utility.hpp"
 #include "../placement.hpp"
+#include "../memory.hpp"
 #include "container_detail.hpp"
+
+#if defined(__GNUC__) || defined(__clang__)
+#  define FTL_CORE_VECTOR_ALWAYS_INLINE inline __attribute__((always_inline))
+#  define FTL_CORE_VECTOR_NOINLINE __attribute__((noinline))
+#else
+#  define FTL_CORE_VECTOR_ALWAYS_INLINE inline
+#  define FTL_CORE_VECTOR_NOINLINE
+#endif
+
+#if defined(__has_builtin)
+#  if __has_builtin(__is_implicit_lifetime)
+#    define FTL_VECTOR_IMPLICIT_LIFETIME(T) __is_implicit_lifetime(T)
+#    define FTL_VECTOR_IMPLICIT_LIFETIME_AVAILABLE 1
+#  endif
+#endif
+
+#ifndef FTL_VECTOR_IMPLICIT_LIFETIME_AVAILABLE
+#  if defined(__GNUC__) || defined(__clang__)
+#    define FTL_VECTOR_IMPLICIT_LIFETIME(T) \
+        ((!__is_class(T) && !__is_union(T)) || \
+         (ftl::IsTriviallyDestructibleV<T> && \
+          (__is_aggregate(T) || \
+           __is_trivially_constructible(T, const T&) || \
+           __is_trivially_constructible(T, T&&))))
+#  else
+#    define FTL_VECTOR_IMPLICIT_LIFETIME(T) false
+#  endif
+#endif
 
 namespace ftl {
 
@@ -34,10 +63,10 @@ public:
     }
 
     vector(vector&& other) noexcept
-        : data_(other.data_), size_(other.size_), capacity_(other.capacity_) {
-        other.data_ = nullptr;
-        other.size_ = 0;
-        other.capacity_ = 0;
+        : begin_(other.begin_), end_(other.end_), capEnd_(other.capEnd_) {
+        other.begin_ = nullptr;
+        other.end_ = nullptr;
+        other.capEnd_ = nullptr;
         FTL_CORE_DEBUG_TAKE(other);
     }
 
@@ -68,12 +97,12 @@ public:
             return *this;
         }
         Release();
-        data_ = other.data_;
-        size_ = other.size_;
-        capacity_ = other.capacity_;
-        other.data_ = nullptr;
-        other.size_ = 0;
-        other.capacity_ = 0;
+        begin_ = other.begin_;
+        end_ = other.end_;
+        capEnd_ = other.capEnd_;
+        other.begin_ = nullptr;
+        other.end_ = nullptr;
+        other.capEnd_ = nullptr;
         FTL_CORE_DEBUG_TAKE(other);
         FTL_CORE_DEBUG_CLAIM();
         return *this;
@@ -85,130 +114,156 @@ public:
     void DebugDetachOwner() noexcept { FTL_CORE_DEBUG_FORGET(); }
 #endif
 
-    Size size() const noexcept { DebugTouch("size"); return size_; }
-    Size capacity() const noexcept { DebugTouch("capacity"); return capacity_; }
-    bool empty() const noexcept { DebugTouch("empty"); return size_ == 0; }
+    FTL_CORE_VECTOR_ALWAYS_INLINE Size size() const noexcept {
+        DebugTouch("size");
+        return SizeValue();
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE Size capacity() const noexcept {
+        DebugTouch("capacity");
+        return CapacityValue();
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE bool empty() const noexcept {
+        DebugTouch("empty");
+        return end_ == begin_;
+    }
 
-    T* data() noexcept { DebugTouch("data"); return data_; }
-    const T* data() const noexcept { DebugTouch("data"); return data_; }
+    FTL_CORE_VECTOR_ALWAYS_INLINE T* data() noexcept {
+        DebugTouch("data");
+        return begin_;
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE const T* data() const noexcept {
+        DebugTouch("data");
+        return begin_;
+    }
 
     void clear() noexcept {
         DebugTouch("clear");
-        DestroyRange(0, size_);
-        size_ = 0;
+        DestroyRange(0, SizeValue());
+        end_ = begin_;
     }
 
     // Returns false without changing the vector on overflow or OOM.
     // Возвращает false без изменения вектора при переполнении или OOM.
-    bool reserve(Size newCapacity) noexcept {
+    // Kept out of line so hot insert/push loops stay small.
+    FTL_CORE_VECTOR_NOINLINE bool reserve(Size newCapacity) noexcept {
         DebugTouch("reserve");
-        if (newCapacity <= capacity_) {
+        if (newCapacity <= CapacityValue()) {
             return true;
         }
-        if (newCapacity > kInvalidIndex / sizeof(T)) {
-            return false;
+        return ReserveTo(newCapacity);
+    }
+
+    FTL_CORE_VECTOR_ALWAYS_INLINE bool push_back(const T& value) noexcept {
+        DebugTouch("push_back");
+        if (end_ == capEnd_) [[unlikely]] {
+#if defined(__OPTIMIZE_SIZE__)
+            return PushBackSlow(value);
+#else
+            if constexpr (ftl::IsTriviallyCopyableV<T>) {
+                if constexpr (!ftl::IsCopyConstructibleV<T>) {
+                    return false;
+                }
+            }
+            const StorageState state = BeginPushGrow(begin_, end_, capEnd_);
+            if (!state.Ok) {
+                return false;
+            }
+            CopyConstructAt(state.End, value);
+            RelocateAfterPush(begin_, end_, state.Begin);
+            begin_ = state.Begin;
+            end_ = state.End + 1;
+            capEnd_ = state.CapEnd;
+            return true;
+#endif
         }
-        T* newData = core_detail::AllocStorage<T>(newCapacity);
-        if (newData == nullptr) {
-            return false;
-        }
-        for (Size i = 0; i < size_; ++i) {
-            ::new (ftl::Place, static_cast<void*>(newData + i))
-                T(ftl::Move(data_[i]));
-        }
-        DestroyRange(0, size_);
-        if (data_ != nullptr) {
-            core_detail::FreeStorage(data_);
-        }
-        data_ = newData;
-        capacity_ = newCapacity;
+        CopyConstructAt(end_, value);
+        ++end_;
         return true;
     }
 
-    bool push_back(const T& value) noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE bool push_back(T&& value) noexcept {
         DebugTouch("push_back");
-        if (size_ == capacity_) {
-            T temporary(value);
-            if (!GrowForOne()) {
+        if (end_ == capEnd_) [[unlikely]] {
+#if defined(__OPTIMIZE_SIZE__)
+            return PushBackSlow(ftl::Move(value));
+#else
+            if constexpr (ftl::IsTriviallyCopyableV<T>) {
+                if constexpr (!ftl::IsMoveConstructibleV<T> &&
+                              !ftl::IsCopyConstructibleV<T>) {
+                    return false;
+                }
+            }
+            const StorageState state = BeginPushGrow(begin_, end_, capEnd_);
+            if (!state.Ok) {
                 return false;
             }
-            ::new (ftl::Place, static_cast<void*>(data_ + size_))
-                T(ftl::Move(temporary));
-            ++size_;
+            MoveConstructAt(state.End, value);
+            RelocateAfterPush(begin_, end_, state.Begin);
+            begin_ = state.Begin;
+            end_ = state.End + 1;
+            capEnd_ = state.CapEnd;
             return true;
+#endif
         }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_)) T(value);
-        ++size_;
-        return true;
-    }
-
-    bool push_back(T&& value) noexcept {
-        DebugTouch("push_back");
-        if (size_ == capacity_) {
-            T temporary(ftl::Move(value));
-            if (!GrowForOne()) {
-                return false;
-            }
-            ::new (ftl::Place, static_cast<void*>(data_ + size_))
-                T(ftl::Move(temporary));
-            ++size_;
-            return true;
-        }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_))
-            T(ftl::Move(value));
-        ++size_;
+        MoveConstructAt(end_, value);
+        ++end_;
         return true;
     }
 
     template <typename... Args>
-    bool emplace_back(Args&&... args) noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE bool emplace_back(Args&&... args) noexcept {
         DebugTouch("emplace_back");
-        if (size_ == capacity_) {
-            // Stage first so references to owned elements survive reallocation.
-            // Сначала создаём элемент, чтобы ссылки на свои элементы пережили рост.
-            alignas(T) unsigned char temporary[sizeof(T)];
-            T* staged = ::new (ftl::Place, static_cast<void*>(temporary))
-                T(ftl::Forward<Args>(args)...);
-            if (!GrowForOne()) {
-                staged->~T();
+        if (end_ == capEnd_) [[unlikely]] {
+#if defined(__OPTIMIZE_SIZE__)
+            return EmplaceBackSlow(ftl::Forward<Args>(args)...);
+#else
+            const StorageState state = BeginPushGrow(begin_, end_, capEnd_);
+            if (!state.Ok) {
                 return false;
             }
-            ::new (ftl::Place, static_cast<void*>(data_ + size_))
-                T(ftl::Move(*staged));
-            staged->~T();
-            ++size_;
+            (void)ftl::ConstructAt<T>(static_cast<void*>(state.End),
+                                      ftl::Forward<Args>(args)...);
+            RelocateAfterPush(begin_, end_, state.Begin);
+            begin_ = state.Begin;
+            end_ = state.End + 1;
+            capEnd_ = state.CapEnd;
             return true;
+#endif
         }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_))
-            T(ftl::Forward<Args>(args)...);
-        ++size_;
+        (void)ftl::ConstructAt<T>(static_cast<void*>(end_),
+                                  ftl::Forward<Args>(args)...);
+        ++end_;
         return true;
     }
 
-    bool pop_back() noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE bool pop_back() noexcept {
         DebugTouch("pop_back");
-        if (size_ == 0) {
+        if (end_ == begin_) {
             return false;
         }
-        data_[size_ - 1].~T();
-        --size_;
+        if constexpr (!kTriviallyDestructible) {
+            (end_ - 1)->~T();
+        }
+        --end_;
         return true;
     }
 
     bool resize(Size newSize) noexcept {
         DebugTouch("resize");
-        if (newSize < size_) {
-            DestroyRange(newSize, size_);
-            size_ = newSize;
+        const Size currentSize = SizeValue();
+        if (newSize < currentSize) {
+            DestroyRange(newSize, currentSize);
+            end_ = begin_ + newSize;
             return true;
         }
-        if (newSize > size_) {
+        if (newSize > currentSize) {
             if (!reserve(newSize)) {
                 return false;
             }
-            for (Size i = size_; i < newSize; ++i) {
-                ::new (ftl::Place, static_cast<void*>(data_ + i)) T();
-                ++size_;
+            T* const finish = begin_ + newSize;
+            while (end_ != finish) {
+                (void)ftl::ConstructAt<T>(static_cast<void*>(end_));
+                ++end_;
             }
         }
         return true;
@@ -216,19 +271,21 @@ public:
 
     bool resize(Size newSize, const T& value) noexcept {
         DebugTouch("resize");
-        if (newSize < size_) {
-            DestroyRange(newSize, size_);
-            size_ = newSize;
+        const Size currentSize = SizeValue();
+        if (newSize < currentSize) {
+            DestroyRange(newSize, currentSize);
+            end_ = begin_ + newSize;
             return true;
         }
-        if (newSize > size_) {
+        if (newSize > currentSize) {
             T temporary(value);
             if (!reserve(newSize)) {
                 return false;
             }
-            for (Size i = size_; i < newSize; ++i) {
-                ::new (ftl::Place, static_cast<void*>(data_ + i)) T(temporary);
-                ++size_;
+            T* const finish = begin_ + newSize;
+            while (end_ != finish) {
+                CopyConstructAt(end_, temporary);
+                ++end_;
             }
         }
         return true;
@@ -236,152 +293,489 @@ public:
 
     bool insert(Size index, const T& value) noexcept {
         DebugTouch("insert");
-        if (index > size_) {
+        if (index > SizeValue()) {
             return false;
         }
-        T temporary(value);
-        return InsertStaged(index, ftl::Move(temporary));
+        if constexpr (ftl::IsTriviallyCopyableV<T> &&
+                      ftl::IsCopyConstructibleV<T> &&
+                      ftl::IsCopyAssignableV<T>) {
+            T temporary(value);
+            return InsertTrivialAssignable(index, temporary);
+        } else if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            if constexpr (ftl::IsCopyConstructibleV<T>) {
+                T temporary(value);
+                return InsertTrivialReconstruct(index, ftl::Move(temporary));
+            } else {
+                return false;
+            }
+        } else {
+            T temporary(value);
+            return InsertStaged(index, ftl::Move(temporary));
+        }
     }
 
     bool insert(Size index, T&& value) noexcept {
         DebugTouch("insert");
-        if (index > size_) {
+        if (index > SizeValue()) {
             return false;
         }
-        T temporary(ftl::Move(value));
-        return InsertStaged(index, ftl::Move(temporary));
+        if constexpr (ftl::IsTriviallyCopyableV<T> &&
+                      ftl::IsCopyConstructibleV<T> &&
+                      ftl::IsCopyAssignableV<T>) {
+            T temporary(value);
+            return InsertTrivialAssignable(index, temporary);
+        } else if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            if constexpr (ftl::IsCopyConstructibleV<T>) {
+                T temporary(value);
+                return InsertTrivialReconstruct(index, ftl::Move(temporary));
+            } else if constexpr (ftl::IsMoveConstructibleV<T>) {
+                T temporary(ftl::Move(value));
+                return InsertTrivialReconstruct(index, ftl::Move(temporary));
+            } else {
+                return false;
+            }
+        } else if (ReferencesOwnStorage(&value)) {
+            T temporary(ftl::Move(value));
+            return InsertStaged(index, ftl::Move(temporary));
+        } else {
+            return InsertStaged(index, ftl::Move(value));
+        }
     }
 
     bool erase(Size index) noexcept {
         DebugTouch("erase");
-        if (index >= size_) {
+        const Size currentSize = SizeValue();
+        if (index >= currentSize) {
             return false;
         }
-        for (Size i = index; i + 1 < size_; ++i) {
-            data_[i] = ftl::Move(data_[i + 1]);
+        if constexpr (ftl::IsTriviallyCopyableV<T> &&
+                      (ftl::IsCopyAssignableV<T> ||
+                       ftl::IsMoveAssignableV<T>)) {
+            if (index + 1 < currentSize) {
+                ftl::mem::detail::CopyOverlapForward(
+                    reinterpret_cast<Byte*>(begin_ + index),
+                    reinterpret_cast<const Byte*>(begin_ + index + 1),
+                    (currentSize - index - 1) * sizeof(T));
+            }
+        } else if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            for (Size i = index; i + 1 < currentSize; ++i) {
+                MoveConstructAt(begin_ + i, begin_[i + 1]);
+            }
+        } else {
+            for (Size i = index; i + 1 < currentSize; ++i) {
+                begin_[i] = ftl::Move(begin_[i + 1]);
+            }
+            if constexpr (!kTriviallyDestructible) {
+                begin_[currentSize - 1].~T();
+            }
         }
-        data_[size_ - 1].~T();
-        --size_;
+        --end_;
         return true;
     }
 
-    T& operator[](Size index) noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE T& operator[](Size index) noexcept {
         DebugTouch("operator[]");
-        return data_[index];
+        return begin_[index];
     }
-    const T& operator[](Size index) const noexcept {
+
+    FTL_CORE_VECTOR_ALWAYS_INLINE const T& operator[](Size index) const noexcept {
         DebugTouch("operator[]");
-        return data_[index];
+        return begin_[index];
     }
 
-    T* at(Size index) noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE T* at(Size index) noexcept {
         DebugTouch("at");
-        return index >= size_ ? nullptr : data_ + index;
+        return index >= SizeValue() ? nullptr : begin_ + index;
     }
 
-    const T* at(Size index) const noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE const T* at(Size index) const noexcept {
         DebugTouch("at");
-        return index >= size_ ? nullptr : data_ + index;
+        return index >= SizeValue() ? nullptr : begin_ + index;
     }
 
-    T& front() noexcept { return (*this)[0]; }
-    const T& front() const noexcept { return (*this)[0]; }
-    T& back() noexcept { return (*this)[size_ - 1]; }
-    const T& back() const noexcept { return (*this)[size_ - 1]; }
+    FTL_CORE_VECTOR_ALWAYS_INLINE T& front() noexcept { return (*this)[0]; }
+    FTL_CORE_VECTOR_ALWAYS_INLINE const T& front() const noexcept {
+        return (*this)[0];
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE T& back() noexcept {
+        return (*this)[SizeValue() - 1];
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE const T& back() const noexcept {
+        return (*this)[SizeValue() - 1];
+    }
 
-    T* begin() noexcept { DebugTouch("begin"); return data_; }
-    const T* begin() const noexcept { DebugTouch("begin"); return data_; }
-    T* end() noexcept { DebugTouch("end"); return size_ == 0 ? data_ : data_ + size_; }
-    const T* end() const noexcept { DebugTouch("end"); return size_ == 0 ? data_ : data_ + size_; }
+    FTL_CORE_VECTOR_ALWAYS_INLINE T* begin() noexcept {
+        DebugTouch("begin");
+        return begin_;
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE const T* begin() const noexcept {
+        DebugTouch("begin");
+        return begin_;
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE T* end() noexcept {
+        DebugTouch("end");
+        return end_;
+    }
+    FTL_CORE_VECTOR_ALWAYS_INLINE const T* end() const noexcept {
+        DebugTouch("end");
+        return end_;
+    }
 
     void swap(vector& other) noexcept {
         DebugTouch("swap");
         other.DebugTouch("swap");
-        T* temporaryData = data_;
-        data_ = other.data_;
-        other.data_ = temporaryData;
-        Size temporary = size_;
-        size_ = other.size_;
-        other.size_ = temporary;
-        temporary = capacity_;
-        capacity_ = other.capacity_;
-        other.capacity_ = temporary;
+        T* temporary = begin_;
+        begin_ = other.begin_;
+        other.begin_ = temporary;
+        temporary = end_;
+        end_ = other.end_;
+        other.end_ = temporary;
+        temporary = capEnd_;
+        capEnd_ = other.capEnd_;
+        other.capEnd_ = temporary;
         FTL_CORE_DEBUG_SWAP(other);
     }
 
 private:
-    void DebugTouch(const char* operation) const noexcept {
+    static constexpr bool kTriviallyDestructible =
+        ftl::IsTriviallyDestructibleV<T>;
+    static constexpr bool kImplicitLifetime = FTL_VECTOR_IMPLICIT_LIFETIME(T);
+
+    struct StorageState {
+        T* Begin;
+        T* End;
+        T* CapEnd;
+        bool Ok;
+    };
+
+    FTL_CORE_VECTOR_ALWAYS_INLINE static Size LengthBetween(
+        const T* first, const T* last) noexcept {
+        return first == nullptr ? 0 : static_cast<Size>(last - first);
+    }
+
+    FTL_CORE_VECTOR_ALWAYS_INLINE Size SizeValue() const noexcept {
+        return LengthBetween(begin_, end_);
+    }
+
+    FTL_CORE_VECTOR_ALWAYS_INLINE Size CapacityValue() const noexcept {
+        return LengthBetween(begin_, capEnd_);
+    }
+
+    FTL_CORE_VECTOR_ALWAYS_INLINE void DebugTouch(
+        const char* operation) const noexcept {
         FTL_CORE_DEBUG_TOUCH(Vector, operation);
     }
 
-    bool InsertStaged(Size index, T&& temporary) noexcept {
-        if (size_ == capacity_ && !GrowForOne()) {
+    FTL_CORE_VECTOR_ALWAYS_INLINE static void CopyConstructAt(
+        T* slot, const T& source) noexcept {
+        (void)ftl::ConstructAt<T>(static_cast<void*>(slot), source);
+    }
+
+    FTL_CORE_VECTOR_ALWAYS_INLINE static void MoveConstructAt(
+        T* slot, T& source) noexcept {
+        if constexpr (ftl::IsMoveConstructibleV<T>) {
+            (void)ftl::ConstructAt<T>(static_cast<void*>(slot),
+                                      ftl::Move(source));
+        } else {
+            (void)ftl::ConstructAt<T>(static_cast<void*>(slot), source);
+        }
+    }
+
+    FTL_CORE_VECTOR_NOINLINE bool PushBackSlow(const T& value) noexcept {
+        if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            if constexpr (!ftl::IsCopyConstructibleV<T>) {
+                return false;
+            }
+        }
+        const StorageState state = BeginPushGrow(begin_, end_, capEnd_);
+        if (!state.Ok) {
             return false;
         }
-        if (index == size_) {
-            ::new (ftl::Place, static_cast<void*>(data_ + size_))
-                T(ftl::Move(temporary));
-            ++size_;
+        CopyConstructAt(state.End, value);
+        RelocateAfterPush(begin_, end_, state.Begin);
+        begin_ = state.Begin;
+        end_ = state.End + 1;
+        capEnd_ = state.CapEnd;
+        return true;
+    }
+
+    FTL_CORE_VECTOR_NOINLINE bool PushBackSlow(T&& value) noexcept {
+        if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            if constexpr (!ftl::IsMoveConstructibleV<T> &&
+                          !ftl::IsCopyConstructibleV<T>) {
+                return false;
+            }
+        }
+        const StorageState state = BeginPushGrow(begin_, end_, capEnd_);
+        if (!state.Ok) {
+            return false;
+        }
+        MoveConstructAt(state.End, value);
+        RelocateAfterPush(begin_, end_, state.Begin);
+        begin_ = state.Begin;
+        end_ = state.End + 1;
+        capEnd_ = state.CapEnd;
+        return true;
+    }
+
+    template <typename... Args>
+    FTL_CORE_VECTOR_NOINLINE bool EmplaceBackSlow(Args&&... args) noexcept {
+        const StorageState state = BeginPushGrow(begin_, end_, capEnd_);
+        if (!state.Ok) {
+            return false;
+        }
+        (void)ftl::ConstructAt<T>(static_cast<void*>(state.End),
+                                  ftl::Forward<Args>(args)...);
+        RelocateAfterPush(begin_, end_, state.Begin);
+        begin_ = state.Begin;
+        end_ = state.End + 1;
+        capEnd_ = state.CapEnd;
+        return true;
+    }
+
+    bool ReferencesOwnStorage(const T* pointer) const noexcept {
+        if (begin_ == nullptr || begin_ == end_) {
+            return false;
+        }
+        const UintPtr address = reinterpret_cast<UintPtr>(pointer);
+        const UintPtr first = reinterpret_cast<UintPtr>(begin_);
+        const UintPtr last = reinterpret_cast<UintPtr>(end_);
+        return address >= first && address < last;
+    }
+
+    // Shifts live elements right into constructed slots; requires trivial copy
+    // assignment and a copy-constructible value staged in temporary.
+    bool InsertTrivialAssignable(Size index, T& temporary) noexcept {
+        if (end_ == capEnd_) [[unlikely]] {
+            if (!GrowForOne()) {
+                return false;
+            }
+        }
+        const Size currentSize = SizeValue();
+        if (index == currentSize) {
+            MoveConstructAt(end_, temporary);
+            ++end_;
             return true;
         }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_))
-            T(ftl::Move(data_[size_ - 1]));
-        for (Size i = size_ - 1; i > index; --i) {
-            data_[i] = ftl::Move(data_[i - 1]);
-        }
-        data_[index] = ftl::Move(temporary);
-        ++size_;
+        CopyConstructAt(end_, begin_[currentSize - 1]);
+        ftl::mem::detail::CopyOverlapBackward(
+            reinterpret_cast<Byte*>(begin_ + index + 1),
+            reinterpret_cast<const Byte*>(begin_ + index),
+            (currentSize - index) * sizeof(T));
+        begin_[index] = temporary;
+        ++end_;
         return true;
+    }
+
+    // Reconstructs shifted slots for trivially copyable but non-assignable
+    // types (for example aggregates with a const member).
+    bool InsertTrivialReconstruct(Size index, T&& temporary) noexcept {
+        if (end_ == capEnd_) [[unlikely]] {
+            if (!GrowForOne()) {
+                return false;
+            }
+        }
+        const Size currentSize = SizeValue();
+        if (index == currentSize) {
+            MoveConstructAt(end_, temporary);
+            ++end_;
+            return true;
+        }
+        for (Size i = currentSize; i > index; --i) {
+            MoveConstructAt(begin_ + i, begin_[i - 1]);
+        }
+        MoveConstructAt(begin_ + index, temporary);
+        ++end_;
+        return true;
+    }
+
+    bool InsertStaged(Size index, T&& temporary) noexcept {
+        if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            return InsertTrivialReconstruct(index, ftl::Move(temporary));
+        } else {
+            if (end_ == capEnd_) [[unlikely]] {
+                if (!GrowForOne()) {
+                    return false;
+                }
+            }
+            const Size currentSize = SizeValue();
+            if (index == currentSize) {
+                MoveConstructAt(end_, temporary);
+                ++end_;
+                return true;
+            }
+            MoveConstructAt(end_, begin_[currentSize - 1]);
+            for (Size i = currentSize - 1; i > index; --i) {
+                begin_[i] = ftl::Move(begin_[i - 1]);
+            }
+            begin_[index] = ftl::Move(temporary);
+            ++end_;
+            return true;
+        }
     }
 
     bool CopyFrom(const vector& other) noexcept {
         clear();
-        if (other.size_ == 0) {
+        const Size otherSize = LengthBetween(other.begin_, other.end_);
+        if (otherSize == 0) {
             return true;
         }
-        if (capacity_ < other.size_ && !reserve(other.size_)) {
+        if (CapacityValue() < otherSize && !reserve(otherSize)) {
             return false;
         }
-        for (Size i = 0; i < other.size_; ++i) {
-            ::new (ftl::Place, static_cast<void*>(data_ + i)) T(other.data_[i]);
-            ++size_;
+        if constexpr (ftl::IsTriviallyCopyableV<T> && kImplicitLifetime) {
+            ftl::mem::Copy(begin_, other.begin_, otherSize * sizeof(T));
+            end_ = begin_ + otherSize;
+        } else {
+            for (Size i = 0; i < otherSize; ++i) {
+                CopyConstructAt(begin_ + i, other.begin_[i]);
+                ++end_;
+            }
         }
         return true;
     }
 
-    bool GrowForOne() noexcept {
+    static Size NextGrowCapacity(T* oldBegin, T* oldEnd,
+                                 T* oldCapEnd) noexcept {
         Size newCapacity = 4;
-        if (capacity_ != 0) {
-            if (capacity_ > kInvalidIndex / 2) {
-                return false;
+        const Size currentCapacity = LengthBetween(oldBegin, oldCapEnd);
+        if (currentCapacity != 0) {
+            if (currentCapacity > kInvalidIndex / 2) {
+                return 0;
             }
-            newCapacity = capacity_ * 2;
+            newCapacity = currentCapacity * 2;
         }
-        if (newCapacity <= size_) {
-            newCapacity = size_ + 1;
+        const Size currentSize = LengthBetween(oldBegin, oldEnd);
+        if (newCapacity <= currentSize) {
+            newCapacity = currentSize + 1;
         }
-        return reserve(newCapacity);
+        return newCapacity;
+    }
+
+    bool GrowForOne() noexcept {
+        const Size newCapacity = NextGrowCapacity(begin_, end_, capEnd_);
+        if (newCapacity == 0) {
+            return false;
+        }
+        DebugTouch("reserve");
+        return ReserveTo(newCapacity);
+    }
+
+    // Allocates the grown buffer without touching old elements so the caller
+    // can construct the appended element before relocating the old range.
+    // Выделяет новый буфер без переноса старых элементов, чтобы вызывающий
+    // мог создать добавляемый элемент до переноса старого диапазона.
+    FTL_CORE_VECTOR_NOINLINE static StorageState BeginPushGrow(
+        T* oldBegin, T* oldEnd, T* oldCapEnd) noexcept {
+        const Size newCapacity = NextGrowCapacity(oldBegin, oldEnd, oldCapEnd);
+        if (newCapacity == 0) {
+            return StorageState{oldBegin, oldEnd, oldCapEnd, false};
+        }
+        if (newCapacity > kInvalidIndex / sizeof(T)) {
+            return StorageState{oldBegin, oldEnd, oldCapEnd, false};
+        }
+        T* newBegin = core_detail::AllocStorage<T>(newCapacity);
+        if (newBegin == nullptr) {
+            return StorageState{oldBegin, oldEnd, oldCapEnd, false};
+        }
+        const Size currentSize = LengthBetween(oldBegin, oldEnd);
+        return StorageState{newBegin, newBegin + currentSize,
+                            newBegin + newCapacity, true};
+    }
+
+    FTL_CORE_VECTOR_NOINLINE static void RelocateAfterPush(
+        T* oldBegin, T* oldEnd, T* newBegin) noexcept {
+        const Size currentSize = LengthBetween(oldBegin, oldEnd);
+        if constexpr (ftl::IsTriviallyCopyableV<T> && kImplicitLifetime) {
+            if (currentSize != 0) {
+                ftl::mem::Copy(newBegin, oldBegin, currentSize * sizeof(T));
+            }
+        } else {
+            for (Size i = 0; i < currentSize; ++i) {
+                MoveConstructAt(newBegin + i, oldBegin[i]);
+            }
+            DestroyRangeAt(oldBegin, 0, currentSize);
+        }
+        if (oldBegin != nullptr) {
+            core_detail::FreeStorage(oldBegin);
+        }
+    }
+
+    // Out-of-line growth that does not take the vector address, so inlined
+    // push/pop loops can keep pointer fields in registers.
+    // Вынесенный рост без передачи адреса вектора, чтобы инлайн-циклы
+    // push/pop держали поля-указатели в регистрах.
+    FTL_CORE_VECTOR_NOINLINE static StorageState ReserveStorage(
+        T* oldBegin, T* oldEnd, T* oldCapEnd, Size newCapacity) noexcept {
+        if (newCapacity <= LengthBetween(oldBegin, oldCapEnd)) {
+            return StorageState{oldBegin, oldEnd, oldCapEnd, true};
+        }
+        if (newCapacity > kInvalidIndex / sizeof(T)) {
+            return StorageState{oldBegin, oldEnd, oldCapEnd, false};
+        }
+        T* newBegin = core_detail::AllocStorage<T>(newCapacity);
+        if (newBegin == nullptr) {
+            return StorageState{oldBegin, oldEnd, oldCapEnd, false};
+        }
+        const Size currentSize = LengthBetween(oldBegin, oldEnd);
+        if constexpr (ftl::IsTriviallyCopyableV<T> && kImplicitLifetime) {
+            if (currentSize != 0) {
+                ftl::mem::Copy(newBegin, oldBegin, currentSize * sizeof(T));
+            }
+        } else {
+            for (Size i = 0; i < currentSize; ++i) {
+                MoveConstructAt(newBegin + i, oldBegin[i]);
+            }
+            DestroyRangeAt(oldBegin, 0, currentSize);
+        }
+        if (oldBegin != nullptr) {
+            core_detail::FreeStorage(oldBegin);
+        }
+        return StorageState{newBegin, newBegin + currentSize,
+                            newBegin + newCapacity, true};
+    }
+
+    bool ReserveTo(Size newCapacity) noexcept {
+        const StorageState state =
+            ReserveStorage(begin_, end_, capEnd_, newCapacity);
+        if (!state.Ok) {
+            return false;
+        }
+        begin_ = state.Begin;
+        end_ = state.End;
+        capEnd_ = state.CapEnd;
+        return true;
+    }
+
+    static void DestroyRangeAt(T* base, Size beginIndex,
+                               Size endIndex) noexcept {
+        (void)base;
+        (void)beginIndex;
+        (void)endIndex;
+        if constexpr (!kTriviallyDestructible) {
+            for (Size i = endIndex; i > beginIndex; --i) {
+                base[i - 1].~T();
+            }
+        }
     }
 
     void DestroyRange(Size beginIndex, Size endIndex) noexcept {
-        for (Size i = endIndex; i > beginIndex; --i) {
-            data_[i - 1].~T();
-        }
+        DestroyRangeAt(begin_, beginIndex, endIndex);
     }
 
     void Release() noexcept {
-        DestroyRange(0, size_);
-        size_ = 0;
-        if (data_ != nullptr) {
-            core_detail::FreeStorage(data_);
+        DestroyRange(0, SizeValue());
+        if (begin_ != nullptr) {
+            core_detail::FreeStorage(begin_);
         }
-        data_ = nullptr;
-        capacity_ = 0;
+        begin_ = nullptr;
+        end_ = nullptr;
+        capEnd_ = nullptr;
     }
 
-    T* data_ = nullptr;
-    Size size_ = 0;
-    Size capacity_ = 0;
+    T* begin_ = nullptr;
+    T* end_ = nullptr;
+    T* capEnd_ = nullptr;
     FTL_CORE_DEBUG_OWNER_FIELD
 };
 
@@ -404,3 +798,10 @@ bool operator!=(const vector<T>& lhs, const vector<T>& rhs) noexcept {
 }
 
 } // namespace ftl
+
+#undef FTL_CORE_VECTOR_NOINLINE
+#undef FTL_CORE_VECTOR_ALWAYS_INLINE
+#undef FTL_VECTOR_IMPLICIT_LIFETIME
+#ifdef FTL_VECTOR_IMPLICIT_LIFETIME_AVAILABLE
+#  undef FTL_VECTOR_IMPLICIT_LIFETIME_AVAILABLE
+#endif

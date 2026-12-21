@@ -5,15 +5,12 @@
 
 namespace calc {
 
-using ftl::Int64;
-using ftl::Size;
-using ftl::Uint64;
 
-inline constexpr Size kMaxDepth = 128;
-inline constexpr Size kMaxArgs = 8;
-inline constexpr Size kMaxHistory = 200;
-inline constexpr Size kHistoryView = 8;
-inline constexpr Size kLineCapacity = 1024;
+inline constexpr size_t kMaxDepth = 128;
+inline constexpr size_t kMaxArgs = 8;
+inline constexpr size_t kMaxHistory = 200;
+inline constexpr size_t kHistoryView = 8;
+inline constexpr size_t kLineCapacity = 1024;
 inline constexpr double kPi = 3.14159265358979323846;
 inline constexpr double kE = 2.71828182845904523536;
 
@@ -23,7 +20,7 @@ inline constexpr double kE = 2.71828182845904523536;
 
 struct Diagnostic {
     bool Failed = false;
-    Size Column = 0;
+    size_t Column = 0;
     ftl::string Message;
 
     void Clear() {
@@ -32,7 +29,7 @@ struct Diagnostic {
         Message.clear();
     }
 
-    void Fail(Size column, const char* message) {
+    void Fail(size_t column, const char* message) {
         if (Failed) {
             return;
         }
@@ -41,7 +38,7 @@ struct Diagnostic {
         Message = message;
     }
 
-    void Fail(Size column, const ftl::string& message) {
+    void Fail(size_t column, const ftl::string& message) {
         if (Failed) {
             return;
         }
@@ -106,7 +103,7 @@ inline double TruncateDouble(double value) noexcept {
     if (value >= kSafeLimit || value <= -kSafeLimit || !IsFiniteDouble(value)) {
         return value;
     }
-    return static_cast<double>(static_cast<Int64>(value));
+    return static_cast<double>(static_cast<int64_t>(value));
 }
 
 inline double ModuloDouble(double lhs, double rhs) noexcept {
@@ -156,7 +153,7 @@ inline double CosDouble(double x) noexcept {
 // Lexer
 // ---------------------------------------------------------------------------
 
-enum class TokenKind : ftl::Uint8 {
+enum class TokenKind : uint8_t {
     Number,
     Identifier,
     Plus,
@@ -173,9 +170,9 @@ enum class TokenKind : ftl::Uint8 {
 
 struct Token {
     TokenKind Kind = TokenKind::End;
-    Size Column = 1;
-    Size Start = 0;
-    Size Length = 0;
+    size_t Column = 1;
+    size_t Start = 0;
+    size_t Length = 0;
     double Value = 0.0;
 };
 
@@ -241,19 +238,19 @@ bool Tokenize(const ftl::string& source, ftl::vector<Token>& tokens,
               Diagnostic& diag) {
     tokens.clear();
     const char* text = source.c_str();
-    const Size length = source.size();
+    const size_t length = source.size();
     if (!tokens.reserve(length / 2u + 4u)) {
         diag.Fail(1u, "out of memory");
         return false;
     }
-    Size index = 0;
+    size_t index = 0;
     while (index < length) {
         const char c = text[index];
         if (IsWhitespace(c)) {
             ++index;
             continue;
         }
-        const Size column = index + 1u;
+        const size_t column = index + 1u;
         Token token;
         token.Column = column;
         token.Start = index;
@@ -358,8 +355,8 @@ struct Parser {
     const ftl::vector<Token>& Tokens;
     Session& Context;
     Diagnostic& Diag;
-    Size Index = 0;
-    Size Depth = 0;
+    size_t Index = 0;
+    size_t Depth = 0;
 
     Parser(const ftl::string& source, const ftl::vector<Token>& tokens,
            Session& context, Diagnostic& diag)
@@ -390,7 +387,7 @@ struct Parser {
         double value = ParseTerm();
         while (!Diag.Failed && (At(TokenKind::Plus) || At(TokenKind::Minus))) {
             const bool add = At(TokenKind::Plus);
-            const Size column = Current().Column;
+            const size_t column = Current().Column;
             ++Index;
             const double rhs = ParseTerm();
             if (Diag.Failed) {
@@ -411,7 +408,7 @@ struct Parser {
                (At(TokenKind::Star) || At(TokenKind::Slash) ||
                 At(TokenKind::Percent))) {
             const TokenKind op = Current().Kind;
-            const Size column = Current().Column;
+            const size_t column = Current().Column;
             ++Index;
             const double rhs = ParseUnary();
             if (Diag.Failed) {
@@ -478,7 +475,7 @@ struct Parser {
             return *found;
         }
         if (token.Kind == TokenKind::LParen) {
-            const Size openColumn = token.Column;
+            const size_t openColumn = token.Column;
             ++Index;
             const double value = ParseExpression();
             if (Diag.Failed) {
@@ -502,7 +499,7 @@ struct Parser {
     double ParseCall(const Token& functionToken) {
         ++Index; // consume '('
         double args[kMaxArgs] = {};
-        Size argCount = 0;
+        size_t argCount = 0;
         if (!At(TokenKind::RParen)) {
             for (;;) {
                 const double value = ParseExpression();
@@ -531,7 +528,7 @@ struct Parser {
     }
 
     double FailArity(const ftl::string& name, const Token& functionToken,
-                     Size expected, Size actual) {
+                     size_t expected, size_t actual) {
         ftl::string message("function '");
         message += name;
         message += "' expects ";
@@ -543,7 +540,7 @@ struct Parser {
     }
 
     double ApplyFunction(const Token& functionToken, const double* args,
-                         Size argCount) {
+                         size_t argCount) {
         const ftl::string name = NameOf(functionToken);
         if (name == "sqrt") {
             if (argCount != 1u) {
@@ -669,9 +666,9 @@ ftl::string FormatDiagnostic(const Diagnostic& diag) {
     return text;
 }
 
-ftl::string TrimLine(const char* text, Size length) {
-    Size begin = 0;
-    Size end = length;
+ftl::string TrimLine(const char* text, size_t length) {
+    size_t begin = 0;
+    size_t end = length;
     while (begin < end && IsWhitespace(text[begin])) {
         ++begin;
     }
@@ -714,14 +711,14 @@ void PrintUsage() {
     ftl::print("  --help        show this help");
 }
 
-void PrintHistory(const Session& session, Size maxItems) {
-    const Size total = session.History.size();
+void PrintHistory(const Session& session, size_t maxItems) {
+    const size_t total = session.History.size();
     if (total == 0u) {
         ftl::print("history is empty");
         return;
     }
-    const Size start = total > maxItems ? total - maxItems : 0u;
-    for (Size i = start; i < total; ++i) {
+    const size_t start = total > maxItems ? total - maxItems : 0u;
+    for (size_t i = start; i < total; ++i) {
         const HistoryItem& item = session.History[i];
         ftl::string line("[");
         (void)ftl::conv::Append(line, i + 1u);
@@ -752,9 +749,9 @@ void RenderPanel(const Session& session) {
         ftl::print("no expressions yet; type :help for commands");
         return;
     }
-    const Size total = session.History.size();
-    const Size start = total > kHistoryView ? total - kHistoryView : 0u;
-    for (Size i = start; i < total; ++i) {
+    const size_t total = session.History.size();
+    const size_t start = total > kHistoryView ? total - kHistoryView : 0u;
+    for (size_t i = start; i < total; ++i) {
         const HistoryItem& item = session.History[i];
         ftl::string line(i + 1u == total ? "> " : "  ");
         line += item.Expression;
@@ -774,8 +771,8 @@ void RenderPanel(const Session& session) {
 // ---------------------------------------------------------------------------
 
 struct SmokeState {
-    Size Passed = 0;
-    Size Failed = 0;
+    size_t Passed = 0;
+    size_t Failed = 0;
 
     void Check(bool condition, const char* label, const char* detail) {
         if (condition) {
@@ -813,7 +810,7 @@ void SmokeValue(SmokeState& state, Session& session, const char* expression,
 }
 
 void SmokeError(SmokeState& state, Session& session, const char* expression,
-                const char* expectedMessage, Size expectedColumn,
+                const char* expectedMessage, size_t expectedColumn,
                 bool exactMessage) {
     Diagnostic diag;
     double value = 0.0;
@@ -930,7 +927,7 @@ int RunSmoke() {
     return state.Failed == 0u ? 0 : 1;
 }
 
-int RunBench(Uint64 iterations) {
+int RunBench(uint64_t iterations) {
     Session session;
     session.RecordHistory = false;
     const ftl::string expression(
@@ -944,8 +941,8 @@ int RunBench(Uint64 iterations) {
             return 1;
         }
     }
-    const Uint64 start = ftl::time::now_ns();
-    for (Uint64 i = 0; i < iterations; ++i) {
+    const uint64_t start = ftl::time::now_ns();
+    for (uint64_t i = 0; i < iterations; ++i) {
         double value = 0.0;
         if (!Evaluate(session, expression, value, diag)) {
             ftl::print(FormatDiagnostic(diag).c_str());
@@ -954,7 +951,7 @@ int RunBench(Uint64 iterations) {
         checksum += value;
         sample = value;
     }
-    const Uint64 elapsed = ftl::time::now_ns() - start;
+    const uint64_t elapsed = ftl::time::now_ns() - start;
     const double avgNs = static_cast<double>(elapsed) /
                          static_cast<double>(iterations);
     const double opsPerSec =
@@ -976,7 +973,7 @@ int RunBench(Uint64 iterations) {
 int RunEval(const ftl::vector<const char*>& expressions) {
     Session session;
     int exitCode = 0;
-    for (Size i = 0; i < expressions.size(); ++i) {
+    for (size_t i = 0; i < expressions.size(); ++i) {
         const ftl::string raw(expressions[i]);
         const ftl::string expression = TrimLine(raw.data(), raw.size());
         ftl::string output;
@@ -1001,7 +998,7 @@ int RunRepl() {
             (void)ftl::console::Prompt("calc> ");
             (void)ftl::console::Flush();
         }
-        Size length = 0;
+        size_t length = 0;
         if (!ftl::console::ReadLine(lineBuffer, kLineCapacity, &length)) {
             break;
         }
@@ -1066,7 +1063,7 @@ struct Options {
     bool ShowHelp = false;
     bool Smoke = false;
     bool Bench = false;
-    Uint64 BenchIterations = 0;
+    uint64_t BenchIterations = 0;
     ftl::vector<const char*> EvalExpressions;
     ftl::string Error;
 };
@@ -1098,8 +1095,8 @@ bool ParseOptions(int argc, char** argv, Options& options) {
                 return false;
             }
             ++i;
-            Uint64 iterations = 0;
-            if (!ftl::conv::TryParse<Uint64>(argv[i], &iterations) ||
+            uint64_t iterations = 0;
+            if (!ftl::conv::TryParse<uint64_t>(argv[i], &iterations) ||
                 iterations == 0u) {
                 options.Error = "--bench expects a positive integer";
                 return false;

@@ -8,15 +8,54 @@
 
 namespace ftl::cstr {
 
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(memory_sanitizer) || \
+      __has_feature(thread_sanitizer)
+#    define FTL_CSTR_SANITIZED 1
+#  endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || \
+    defined(__SANITIZE_MEMORY__)
+#  ifndef FTL_CSTR_SANITIZED
+#    define FTL_CSTR_SANITIZED 1
+#  endif
+#endif
+
 inline Size Len(const char* text) noexcept {
     if (text == nullptr) {
         return 0;
     }
+#if (defined(__GNUC__) || defined(__clang__)) && \
+    defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) && \
+    !defined(FTL_CSTR_SANITIZED)
+    Size length = 0;
+    for (;;) {
+        const char* cursor = text + length;
+        const UintPtr address = reinterpret_cast<UintPtr>(cursor);
+        if ((address & 4095u) > 4088u) {
+            while (*cursor != '\0') {
+                ++cursor;
+            }
+            return static_cast<Size>(cursor - (text + length)) + length;
+        }
+        const Uint64 word = mem::LoadU64(cursor);
+        const Uint64 match =
+            (word - static_cast<Uint64>(0x0101010101010101ULL)) & ~word &
+            static_cast<Uint64>(0x8080808080808080ULL);
+        if (match != 0) {
+            return length +
+                (static_cast<Size>(__builtin_ctzll(match)) >> 3);
+        }
+        length += 8u;
+    }
+#else
     Size length = 0;
     while (text[length] != '\0') {
         ++length;
     }
     return length;
+#endif
 }
 
 inline int Cmp(const char* lhs, const char* rhs) noexcept {

@@ -8,12 +8,13 @@
 #include "core/span.hpp"
 #include "core/string.hpp"
 #include "cstr.hpp"
+#include "limits.hpp"
 #include "memory.hpp"
 #include "traits.hpp"
 #include "types.hpp"
 #include "utility.hpp"
 
-namespace ftl::random {
+namespace ftl::rng {
 
 namespace detail {
 
@@ -37,6 +38,30 @@ inline bool IsFiniteDouble(double value) noexcept {
 inline bool IsFiniteFloat(float value) noexcept {
     const Uint32 bits = __builtin_bit_cast(Uint32, value);
     return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
+inline float PreviousFloat(float value) noexcept {
+    Uint32 bits = __builtin_bit_cast(Uint32, value);
+    if ((bits & 0x7fffffffu) == 0u) {
+        bits = 0x80000001u;
+    } else if ((bits & 0x80000000u) == 0u) {
+        --bits;
+    } else {
+        ++bits;
+    }
+    return __builtin_bit_cast(float, bits);
+}
+
+inline double PreviousDouble(double value) noexcept {
+    Uint64 bits = __builtin_bit_cast(Uint64, value);
+    if ((bits & 0x7fffffffffffffffull) == 0u) {
+        bits = 0x8000000000000001ull;
+    } else if ((bits & 0x8000000000000000ull) == 0u) {
+        --bits;
+    } else {
+        ++bits;
+    }
+    return __builtin_bit_cast(double, bits);
 }
 
 inline Uint64 SplitMix64Next(Uint64& state) noexcept {
@@ -232,6 +257,7 @@ public:
             State_[2] = 0xf893a2eefb32555eull;
             State_[3] = 0x71c18690ee42c90bull;
         }
+        ClearNormalCache();
     }
 
     void SeedStream(Uint64 seed, Uint64 stream) noexcept {
@@ -254,6 +280,7 @@ public:
                 State_[1] = candidate[1];
                 State_[2] = candidate[2];
                 State_[3] = candidate[3];
+                ClearNormalCache();
                 return true;
             }
         }
@@ -300,6 +327,7 @@ public:
         for (int i = 0; i < 4; ++i) {
             State_[i] = jumped[i];
         }
+        ClearNormalCache();
     }
 
     // Returns true with probability probability (clamped to [0, 1]).
@@ -413,9 +441,9 @@ public:
                (1.0 / 9007199254740992.0);
     }
 
-    // Uniform float in [low, high]. Non-finite/reversed bounds return low (or
-    // 0 for non-finite low).
-    // Равномерный float в [low, high]; некорректные границы дают low/0.
+    // Uniform float in [low, high). Non-finite/reversed bounds return low (or
+    // 0 for non-finite low). Finite low < high never returns high.
+    // Равномерный float в [low, high); некорректные границы дают low/0.
     float FloatRange(float low, float high) noexcept {
         if (!detail::IsFiniteFloat(low) ||
             !detail::IsFiniteFloat(high) || high < low) {
@@ -434,20 +462,18 @@ public:
             value = highD;
         }
         float result = static_cast<float>(value);
-        if (!detail::IsFiniteFloat(result)) {
-            result = low;
+        if (!detail::IsFiniteFloat(result) || !(result < high)) {
+            result = detail::PreviousFloat(high);
         }
-        if (result < low) {
+        if (!(result >= low)) {
             result = low;
-        } else if (result > high) {
-            result = high;
         }
         return result;
     }
 
-    // Uniform double in [low, high]. Non-finite/reversed bounds return low (or
-    // 0 for non-finite low).
-    // Равномерный double в [low, high]; некорректные границы дают low/0.
+    // Uniform double in [low, high). Non-finite/reversed bounds return low (or
+    // 0 for non-finite low). Finite low < high never returns high.
+    // Равномерный double в [low, high); некорректные границы дают low/0.
     double DoubleRange(double low, double high) noexcept {
         if (!detail::IsFiniteDouble(low) ||
             !detail::IsFiniteDouble(high) || high < low) {
@@ -464,10 +490,14 @@ public:
         } else {
             value = low * (1.0 - unit) + high * unit;
         }
+        if (!detail::IsFiniteDouble(value) || !(value >= low)) {
+            value = low;
+        }
+        if (!(value < high)) {
+            value = detail::PreviousDouble(high);
+        }
         if (!(value >= low)) {
             value = low;
-        } else if (value > high) {
-            value = high;
         }
         return value;
     }
@@ -763,6 +793,11 @@ public:
     }
 
 private:
+    void ClearNormalCache() noexcept {
+        HasSpareNormal_ = false;
+        SpareNormal_ = 0.0;
+    }
+
     static Uint64 Rotl(Uint64 value, int shift) noexcept {
         const unsigned int amount = static_cast<unsigned int>(shift) & 63u;
         return (value << amount) | (value >> ((64u - amount) & 63u));
@@ -892,4 +927,322 @@ inline ::ftl::string UUIDv4() noexcept {
     return Random::UUIDv4();
 }
 
-} // namespace ftl::random
+} // namespace ftl::rng
+
+namespace ftl {
+
+// Typed deterministic randomizer with a compact fluent surface.
+// Typed deterministic PRNG with unbiased integer ranges, floating ranges,
+// distributions, shuffling and cryptographic token helpers.
+template <typename T>
+class random {
+    static_assert(::ftl::IsArithmeticV<T>,
+                  "ftl::random<T> requires an arithmetic type");
+
+public:
+    using ValueType = T;
+    inline static constexpr const char* kDefaultAlphabet =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+    random() noexcept = default;
+
+    explicit random(Uint64 seedValue) noexcept : Engine_(seedValue) {}
+
+    random(Uint64 seedValue, Uint64 stream) noexcept
+        : Engine_(seedValue, stream) {}
+
+    random& seed(Uint64 seedValue,
+                 Uint64 stream = ::ftl::rng::detail::kDefaultStream) noexcept {
+        Engine_.Seed(seedValue, stream);
+        return *this;
+    }
+
+    random& reseedFromOS() noexcept {
+        Engine_.ReseedFromOS();
+        return *this;
+    }
+
+    random& jump() noexcept {
+        Engine_.Jump();
+        return *this;
+    }
+
+    T gen() noexcept {
+        if constexpr (IsFloatingPointV<T>) {
+            return gen(static_cast<T>(0), static_cast<T>(1));
+        } else if constexpr (IsSignedV<T>) {
+            return gen(NumericLimits<T>::Min(), NumericLimits<T>::Max());
+        } else {
+            return gen(static_cast<T>(0), NumericLimits<T>::Max());
+        }
+    }
+
+    template <typename Low, typename High>
+    T gen(Low lowValue, High highValue) noexcept {
+        static_assert(IsArithmeticV<Low> && IsArithmeticV<High>,
+                      "ftl::random<T>::gen bounds must be arithmetic types");
+        if constexpr (IsFloatingPointV<T>) {
+            const T low = ConvertBound<T>(lowValue);
+            const T high = ConvertBound<T>(highValue);
+            return UniformFloat(low, high);
+        } else {
+            const T low = ConvertBound<T>(lowValue);
+            const T high = ConvertBound<T>(highValue);
+            if (low >= high) {
+                return low;
+            }
+            using U = typename UnsignedSameSize<T>::Type;
+            const U lowBits = static_cast<U>(low);
+            const U highBits = static_cast<U>(high);
+            const U span = static_cast<U>(highBits - lowBits);
+            const Uint64 offset = Engine_.RangeU64(
+                0u, static_cast<Uint64>(span));
+            const U result = static_cast<U>(
+                lowBits + static_cast<U>(offset));
+            if constexpr (IsSameV<T, bool>) {
+                return result != static_cast<U>(0);
+            } else if constexpr (IsSignedV<T>) {
+                return __builtin_bit_cast(T, result);
+            } else {
+                return static_cast<T>(result);
+            }
+        }
+    }
+
+    bool gen(T low, T high, T& out) noexcept {
+        out = gen(low, high);
+        return true;
+    }
+
+    T operator()(T low, T high) noexcept { return gen(low, high); }
+
+    T operator()() noexcept { return gen(); }
+
+    bool chance(double probability = 0.5) noexcept {
+        return Engine_.Bool(probability);
+    }
+
+    double real(double low = 0.0, double high = 1.0) noexcept {
+        return Engine_.DoubleRange(low, high);
+    }
+
+    double normal(double mean = 0.0, double stddev = 1.0) noexcept {
+        return Engine_.Normal(mean, stddev);
+    }
+
+    bool fill(void* buffer, Size size) noexcept {
+        return Engine_.Fill(buffer, size);
+    }
+
+    bool bytes(void* buffer, Size size) noexcept {
+        return Engine_.Bytes(buffer, size);
+    }
+
+    template <typename U>
+    void shuffle(U* data, Size count) noexcept {
+        Engine_.Shuffle(data, count);
+    }
+
+    template <typename U>
+    void shuffle(::ftl::span<U> values) noexcept {
+        Engine_.Shuffle(values);
+    }
+
+    template <typename U>
+    U* pick(U* data, Size count) noexcept {
+        return Engine_.Choice(data, count);
+    }
+
+    template <typename U>
+    U* pick(::ftl::span<U> values) noexcept {
+        return Engine_.Choice(values);
+    }
+
+    ::ftl::string text(
+        Size length, const char* alphabet = kDefaultAlphabet) noexcept {
+        if (length == 0u) {
+            return ::ftl::string();
+        }
+        if (alphabet == nullptr) {
+            return ::ftl::string();
+        }
+        const Size alphabetLength = ::ftl::cstr::Len(alphabet);
+        if (alphabetLength == 0u || alphabetLength > 0xFFFFFFFFull) {
+            return ::ftl::string();
+        }
+        ::ftl::string result;
+        if (!result.reserve(length)) {
+            return ::ftl::string();
+        }
+        for (Size i = 0u; i < length; ++i) {
+            const Size index = static_cast<Size>(Engine_.RangeU64(
+                0u, static_cast<Uint64>(alphabetLength - 1u)));
+            if (!result.append(alphabet + index, 1u)) {
+                return ::ftl::string();
+            }
+        }
+        return result;
+    }
+
+    ::ftl::string string(
+        Size length, const char* alphabet = kDefaultAlphabet) noexcept {
+        return text(length, alphabet);
+    }
+
+    ::ftl::string hex(Size byteCount, bool uppercase = false) noexcept {
+        return ::ftl::rng::Random::HexString(byteCount, uppercase);
+    }
+
+    ::ftl::string token(Size byteCount) noexcept {
+        return ::ftl::rng::Random::Token(byteCount);
+    }
+
+    ::ftl::string tokenString(Size chars) noexcept {
+        return ::ftl::rng::Random::TokenString(chars);
+    }
+
+    ::ftl::string uuid() noexcept {
+        return ::ftl::rng::Random::UUIDv4();
+    }
+
+    bool tokenBytes(void* out, Size byteCount) noexcept {
+        return ::ftl::rng::Random::TokenBytes(out, byteCount);
+    }
+
+private:
+    template <typename U>
+    struct UnsignedSameSize {
+        using Type = ConditionalT<
+            sizeof(U) == 1, Uint8,
+            ConditionalT<sizeof(U) == 2, Uint16,
+                         ConditionalT<sizeof(U) == 4, Uint32, Uint64>>>;
+    };
+
+    template <typename To, typename From>
+    static constexpr To ConvertIntegralBound(From value) noexcept {
+        if constexpr (IsSameV<To, From>) {
+            return value;
+        } else if constexpr (IsSignedV<From>) {
+            if constexpr (IsSignedV<To>) {
+                if constexpr (sizeof(From) <= sizeof(To)) {
+                    return static_cast<To>(value);
+                } else {
+                    constexpr From toMin =
+                        static_cast<From>(NumericLimits<To>::Min());
+                    constexpr From toMax =
+                        static_cast<From>(NumericLimits<To>::Max());
+                    if (value < toMin) {
+                        return NumericLimits<To>::Min();
+                    }
+                    if (value > toMax) {
+                        return NumericLimits<To>::Max();
+                    }
+                    return static_cast<To>(value);
+                }
+            } else {
+                if (value <= static_cast<From>(0)) {
+                    return static_cast<To>(0);
+                }
+                if constexpr (sizeof(From) > sizeof(To)) {
+                    constexpr From toMax =
+                        static_cast<From>(NumericLimits<To>::Max());
+                    if (value > toMax) {
+                        return NumericLimits<To>::Max();
+                    }
+                }
+                return static_cast<To>(value);
+            }
+        } else {
+            if constexpr (IsSignedV<To>) {
+                if constexpr (sizeof(From) >= sizeof(To)) {
+                    constexpr From toMax =
+                        static_cast<From>(NumericLimits<To>::Max());
+                    if (value > toMax) {
+                        return NumericLimits<To>::Max();
+                    }
+                }
+                return static_cast<To>(value);
+            } else {
+                if constexpr (sizeof(From) > sizeof(To)) {
+                    constexpr From toMax =
+                        static_cast<From>(NumericLimits<To>::Max());
+                    if (value > toMax) {
+                        return NumericLimits<To>::Max();
+                    }
+                }
+                return static_cast<To>(value);
+            }
+        }
+    }
+
+    template <typename To, typename From>
+    static constexpr To ConvertBound(From value) noexcept {
+        static_assert(IsArithmeticV<From>,
+                      "ftl::random<T>::gen bounds must be arithmetic types");
+        if constexpr (IsFloatingPointV<To>) {
+            return static_cast<To>(value);
+        } else if constexpr (IsIntegralV<From>) {
+            return ConvertIntegralBound<To>(value);
+        } else {
+            const long double extended =
+                static_cast<long double>(value);
+            if (!(extended == extended)) {
+                return static_cast<To>(0);
+            }
+            if (extended <=
+                static_cast<long double>(NumericLimits<To>::Min())) {
+                return NumericLimits<To>::Min();
+            }
+            if (extended >=
+                static_cast<long double>(NumericLimits<To>::Max())) {
+                return NumericLimits<To>::Max();
+            }
+            return static_cast<To>(extended);
+        }
+    }
+
+    template <typename F>
+    static bool IsFiniteReal(F value) noexcept {
+        const F limit = NumericLimits<F>::Max();
+        return value >= -limit && value <= limit;
+    }
+
+    T UniformFloat(T low, T high) noexcept {
+        if (!IsFiniteReal(low) || !IsFiniteReal(high)) {
+            return IsFiniteReal(low) ? low : static_cast<T>(0);
+        }
+        if (!(high > low)) {
+            return low;
+        }
+        if constexpr (IsSameV<T, float>) {
+            return static_cast<float>(Engine_.FloatRange(low, high));
+        } else if constexpr (IsSameV<T, double>) {
+            return Engine_.DoubleRange(low, high);
+        } else {
+            const Uint64 bits = Engine_.NextU64() >> 11u;
+            const long double unit =
+                static_cast<long double>(bits) *
+                (1.0L / 9007199254740992.0L);
+            const long double lowValue = static_cast<long double>(low);
+            const long double highValue = static_cast<long double>(high);
+            const long double difference = highValue - lowValue;
+            long double value = 0.0L;
+            if (IsFiniteReal(difference)) {
+                value = lowValue + difference * unit;
+            } else {
+                value = lowValue * (1.0L - unit) + highValue * unit;
+            }
+            if (!(value >= lowValue)) {
+                value = lowValue;
+            }
+            if (!(value < highValue)) {
+                value = lowValue;
+            }
+            return static_cast<T>(value);
+        }
+    }
+
+    ::ftl::rng::Random Engine_;
+};
+
+} // namespace ftl

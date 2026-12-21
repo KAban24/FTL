@@ -374,6 +374,19 @@ struct IsTriviallyCopyable
 template <typename T>
 inline constexpr bool IsTriviallyCopyableV = IsTriviallyCopyable<T>::value;
 
+template <typename T>
+struct IsTriviallyDestructible
+#if defined(__clang__)
+    : BoolConstant<__is_trivially_destructible(T)> {};
+#elif defined(__GNUC__)
+    : BoolConstant<__has_trivial_destructor(T)> {};
+#else
+    : BoolConstant<IsTriviallyCopyableV<T>> {};
+#endif
+template <typename T>
+inline constexpr bool IsTriviallyDestructibleV =
+    IsTriviallyDestructible<T>::value;
+
 template <typename T, typename... Args>
 struct IsConstructible : BoolConstant<__is_constructible(T, Args...)> {};
 template <typename T, typename... Args>

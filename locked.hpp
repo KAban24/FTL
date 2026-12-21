@@ -64,6 +64,16 @@ public:
     }
 
     template <typename Fn>
+    decltype(auto) edit(Fn&& fn) noexcept {
+        return WithLock(ftl::Forward<Fn>(fn));
+    }
+
+    template <typename Fn>
+    decltype(auto) view(Fn&& fn) const noexcept {
+        return WithLock(ftl::Forward<Fn>(fn));
+    }
+
+    template <typename Fn>
     bool TryWithLock(Fn&& fn) noexcept {
         if (!mutex_.try_lock()) {
             return false;

@@ -4,6 +4,7 @@
 // SHA-256, HMAC, HKDF, PBKDF2 — потоковые и одноразовые API.
 
 #include "crypto_detail.hpp"
+#include "crypto_simd.hpp"
 
 namespace ftl::sf {
 
@@ -86,6 +87,153 @@ inline void Sha256ProcessBlock(u32 state[8], const u8* block) noexcept {
     detail::CryptoSecureZero(w, sizeof(w));
 }
 
+#if FTL_CRYPTO_X86_SIMD
+// SHA-NI temporaries live in XMM registers and stack spills are not scrubbed;
+// only the owning object state is wiped by Sha256::Zeroize().
+inline __m128i ShaNiLoad128(const u8* src) noexcept {
+    __m128i value;
+    __builtin_memcpy(&value, src, sizeof(value));
+    return value;
+}
+
+inline void ShaNiStore128(u8* dst, __m128i value) noexcept {
+    __builtin_memcpy(dst, &value, sizeof(value));
+}
+
+FTL_CRYPTO_TARGET_SHA inline __m128i ShaNiLoadBe32x4(const u8* src) noexcept {
+    const __m128i mask =
+        _mm_set_epi64x(0x0c0d0e0f08090a0bll, 0x0405060700010203ll);
+    return _mm_shuffle_epi8(ShaNiLoad128(src), mask);
+}
+
+FTL_CRYPTO_TARGET_SHA inline __m128i ShaNiLoadK(usize index) noexcept {
+    __m128i value;
+    __builtin_memcpy(&value, kSha256K + index, sizeof(value));
+    return value;
+}
+
+#define FTL_SHA256_NI_RNDS4(state0, state1, message, kindex)                   \
+    do {                                                                       \
+        __m128i keyed = _mm_add_epi32((message), ShaNiLoadK(kindex));          \
+        (state1) = _mm_sha256rnds2_epu32((state1), (state0), keyed);           \
+        keyed = _mm_shuffle_epi32(keyed, 0x0e);                                \
+        (state0) = _mm_sha256rnds2_epu32((state0), (state1), keyed);           \
+    } while (false)
+
+FTL_CRYPTO_TARGET_SHA __attribute__((noinline)) inline void
+Sha256ProcessBlocksSha(u32 state[8], const u8* data, usize blocks) noexcept {
+    __m128i tmp = ShaNiLoad128(reinterpret_cast<const u8*>(state));
+    __m128i state1 = ShaNiLoad128(reinterpret_cast<const u8*>(state) + 16);
+    tmp = _mm_shuffle_epi32(tmp, 0xb1);
+    state1 = _mm_shuffle_epi32(state1, 0x1b);
+    __m128i state0 = _mm_alignr_epi8(tmp, state1, 8);
+    state1 = _mm_blend_epi16(state1, tmp, 0xf0);
+
+    while (blocks != 0) {
+        const __m128i abefSave = state0;
+        const __m128i cdghSave = state1;
+
+        __m128i msg0 = ShaNiLoadBe32x4(data);
+        FTL_SHA256_NI_RNDS4(state0, state1, msg0, 0);
+        __m128i msg1 = ShaNiLoadBe32x4(data + 16);
+        FTL_SHA256_NI_RNDS4(state0, state1, msg1, 4);
+        msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+        __m128i msg2 = ShaNiLoadBe32x4(data + 32);
+        FTL_SHA256_NI_RNDS4(state0, state1, msg2, 8);
+        msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+        __m128i msg3 = ShaNiLoadBe32x4(data + 48);
+        FTL_SHA256_NI_RNDS4(state0, state1, msg3, 12);
+        msg0 = _mm_add_epi32(msg0, _mm_alignr_epi8(msg3, msg2, 4));
+        msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+        msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg0, 16);
+        msg1 = _mm_add_epi32(msg1, _mm_alignr_epi8(msg0, msg3, 4));
+        msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+        msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg1, 20);
+        msg2 = _mm_add_epi32(msg2, _mm_alignr_epi8(msg1, msg0, 4));
+        msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+        msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg2, 24);
+        msg3 = _mm_add_epi32(msg3, _mm_alignr_epi8(msg2, msg1, 4));
+        msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+        msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg3, 28);
+        msg0 = _mm_add_epi32(msg0, _mm_alignr_epi8(msg3, msg2, 4));
+        msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+        msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg0, 32);
+        msg1 = _mm_add_epi32(msg1, _mm_alignr_epi8(msg0, msg3, 4));
+        msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+        msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg1, 36);
+        msg2 = _mm_add_epi32(msg2, _mm_alignr_epi8(msg1, msg0, 4));
+        msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+        msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg2, 40);
+        msg3 = _mm_add_epi32(msg3, _mm_alignr_epi8(msg2, msg1, 4));
+        msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+        msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg3, 44);
+        msg0 = _mm_add_epi32(msg0, _mm_alignr_epi8(msg3, msg2, 4));
+        msg0 = _mm_sha256msg2_epu32(msg0, msg3);
+        msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg0, 48);
+        msg1 = _mm_add_epi32(msg1, _mm_alignr_epi8(msg0, msg3, 4));
+        msg1 = _mm_sha256msg2_epu32(msg1, msg0);
+        msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg1, 52);
+        msg2 = _mm_add_epi32(msg2, _mm_alignr_epi8(msg1, msg0, 4));
+        msg2 = _mm_sha256msg2_epu32(msg2, msg1);
+        msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg2, 56);
+        msg3 = _mm_add_epi32(msg3, _mm_alignr_epi8(msg2, msg1, 4));
+        msg3 = _mm_sha256msg2_epu32(msg3, msg2);
+
+        FTL_SHA256_NI_RNDS4(state0, state1, msg3, 60);
+
+        state0 = _mm_add_epi32(state0, abefSave);
+        state1 = _mm_add_epi32(state1, cdghSave);
+        data += 64;
+        --blocks;
+    }
+
+    tmp = _mm_shuffle_epi32(state0, 0x1b);
+    state1 = _mm_shuffle_epi32(state1, 0xb1);
+    state0 = _mm_blend_epi16(tmp, state1, 0xf0);
+    state1 = _mm_alignr_epi8(state1, tmp, 8);
+    u8* out = reinterpret_cast<u8*>(state);
+    ShaNiStore128(out, state0);
+    ShaNiStore128(out + 16, state1);
+}
+
+#undef FTL_SHA256_NI_RNDS4
+#endif
+
+inline void Sha256ProcessBlockRuntime(u32 state[8], const u8* block,
+                                      bool useHardware) noexcept {
+#if FTL_CRYPTO_X86_SIMD
+    if (useHardware) {
+        Sha256ProcessBlocksSha(state, block, 1);
+        return;
+    }
+#else
+    (void)useHardware;
+#endif
+    Sha256ProcessBlock(state, block);
+}
+
 } // namespace detail
 
 class Sha256 {
@@ -128,6 +276,7 @@ public:
             return false;
         }
         totalBytes_ = static_cast<u64>(totalBytes_ + addBytes);
+        const bool useHardware = detail::CryptoHasShaNi();
         if (blockLen_ != 0) {
             usize need = kBlockSize - blockLen_;
             usize take = size < need ? size : need;
@@ -136,10 +285,20 @@ public:
             input += take;
             size -= take;
             if (blockLen_ == kBlockSize) {
-                detail::Sha256ProcessBlock(state_, block_);
+                detail::Sha256ProcessBlockRuntime(state_, block_, useHardware);
                 blockLen_ = 0;
             }
         }
+#if FTL_CRYPTO_X86_SIMD
+        if (useHardware && size >= kBlockSize) {
+            const usize blocks = size / kBlockSize;
+            detail::Sha256ProcessBlocksSha(state_, input, blocks);
+            input += blocks * kBlockSize;
+            size -= blocks * kBlockSize;
+        }
+#else
+        (void)useHardware;
+#endif
         while (size >= kBlockSize) {
             detail::Sha256ProcessBlock(state_, input);
             input += kBlockSize;
@@ -161,15 +320,16 @@ public:
             return true;
         }
         u64 bitLen = static_cast<u64>(totalBytes_ << 3);
+        const bool useHardware = detail::CryptoHasShaNi();
         block_[blockLen_++] = 0x80u;
         if (blockLen_ > 56) {
             detail::CryptoZero(block_ + blockLen_, kBlockSize - blockLen_);
-            detail::Sha256ProcessBlock(state_, block_);
+            detail::Sha256ProcessBlockRuntime(state_, block_, useHardware);
             blockLen_ = 0;
         }
         detail::CryptoZero(block_ + blockLen_, 56 - blockLen_);
         detail::CryptoStoreBE64(block_ + 56, bitLen);
-        detail::Sha256ProcessBlock(state_, block_);
+        detail::Sha256ProcessBlockRuntime(state_, block_, useHardware);
         for (usize i = 0; i < 8; ++i) {
             detail::CryptoStoreBE32(digest_ + i * 4, state_[i]);
         }

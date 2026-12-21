@@ -78,13 +78,32 @@ int Tracked::constructed = 0;
 int Tracked::destroyed = 0;
 
 struct alignas(64) OverAligned {
-    ftl::Uint64 value;
+    uint64_t value;
 
-    explicit OverAligned(ftl::Uint64 initial = 0) noexcept : value(initial) {}
+    explicit OverAligned(uint64_t initial = 0) noexcept : value(initial) {}
 
     bool operator==(const OverAligned& other) const noexcept {
         return value == other.value;
     }
+};
+
+struct TrivialPair {
+    int a;
+    int b;
+};
+
+struct ConstMemberTrivial {
+    const int v;
+
+    explicit ConstMemberTrivial(int value = 0) noexcept : v(value) {}
+    ConstMemberTrivial(const ConstMemberTrivial&) noexcept = default;
+    ConstMemberTrivial& operator=(const ConstMemberTrivial&) = delete;
+    ConstMemberTrivial(ConstMemberTrivial&&) noexcept = default;
+    ConstMemberTrivial& operator=(ConstMemberTrivial&&) = delete;
+};
+
+struct alignas(64) OverAlignedTrivial {
+    int x;
 };
 
 struct CollideKey {
@@ -358,8 +377,8 @@ void TestString() {
         const char ch = static_cast<char>('a' + (i % 26));
         CHECK(longString.push_back(ch));
     }
-    CHECK(longString.size() == static_cast<ftl::Size>(count));
-    CHECK(longString.capacity() >= static_cast<ftl::Size>(count));
+    CHECK(longString.size() == static_cast<size_t>(count));
+    CHECK(longString.capacity() >= static_cast<size_t>(count));
     CHECK(std::strlen(longString.c_str()) == static_cast<std::size_t>(count));
     CHECK(longString.find("abc") == 0);
     CHECK(longString.find("xyz") == 23);
@@ -424,9 +443,9 @@ void TestString() {
     ftl::string bounded("keep");
     CHECK(!bounded.reserve(ftl::kInvalidIndex));
     CHECK(bounded == "keep");
-    if constexpr (sizeof(ftl::Size) > sizeof(ftl::Uint32)) {
-        const ftl::Size overMax =
-            static_cast<ftl::Size>(static_cast<ftl::Uint64>(0x100000000ULL));
+    if constexpr (sizeof(size_t) > sizeof(uint32_t)) {
+        const size_t overMax =
+            static_cast<size_t>(static_cast<uint64_t>(0x100000000ULL));
         CHECK(!bounded.reserve(overMax));
         CHECK(bounded == "keep");
         ftl::string tooLong("x", overMax);
@@ -440,9 +459,202 @@ void TestString() {
     ftl::string selfAssign0;
     selfAssign0 = AliasOf(selfAssign0);
     CHECK(selfAssign0.empty());
+
+    {
+        ftl::string mutated("0123456789");
+        mutated.data()[5] = '\0';
+        CHECK(mutated.size() == 5);
+        CHECK(mutated.append("XY", 2));
+        CHECK(mutated == "01234XY");
+        CHECK(mutated.size() == 7);
+        CHECK(mutated.c_str()[7] == '\0');
+        for (size_t i = mutated.size(); i < 16; ++i) {
+            CHECK(mutated.data()[i] == '\0');
+        }
+        CHECK(mutated.substr(2, 5) == "234XY");
+        CHECK(mutated.find("XY") == 5);
+        CHECK(mutated.append("!", 1));
+        CHECK(mutated == "01234XY!");
+        CHECK(mutated.size() == 8);
+        CHECK(mutated.c_str()[8] == '\0');
+        for (size_t i = mutated.size(); i < 16; ++i) {
+            CHECK(mutated.data()[i] == '\0');
+        }
+    }
+
+    {
+        ftl::string stale("ab");
+        stale.data()[8] = 'X';
+        CHECK(stale.size() == 2);
+        CHECK(stale.find('X') == ftl::kInvalidIndex);
+        CHECK(stale.find('X', 0) == ftl::kInvalidIndex);
+        CHECK(stale.find('a') == 0);
+        CHECK(stale.find('b') == 1);
+        CHECK(stale.find("bX") == ftl::kInvalidIndex);
+        CHECK(stale.find("X") == ftl::kInvalidIndex);
+        CHECK(stale.append("CDEFGH", 6));
+        CHECK(stale == "abCDEFGH");
+        CHECK(stale.size() == 8);
+        CHECK(stale.c_str()[8] == '\0');
+        CHECK(stale.data()[8] == '\0');
+        CHECK(stale.substr(2, 2) == "CD");
+        CHECK(stale.append("ij", 2));
+        CHECK(stale == "abCDEFGHij");
+    }
+
+    {
+        ftl::string staleTail("0123456789");
+        staleTail.data()[5] = '\0';
+        CHECK(staleTail.size() == 5);
+        CHECK(staleTail.append("ABCDEFGHIJ", 10));
+        CHECK(staleTail == "01234ABCDEFGHIJ");
+        CHECK(staleTail.size() == 15);
+        ftl::string staleSmall("ab");
+        staleSmall.data()[4] = 'Z';
+        CHECK(staleSmall.append("0123456789", 10));
+        CHECK(staleSmall == "ab0123456789");
+        CHECK(staleSmall.size() == 12);
+    }
+
+    {
+        ftl::string mutatedNul("abcdefghij");
+        mutatedNul.data()[3] = '\0';
+        CHECK(mutatedNul.size() == 3);
+        CHECK(mutatedNul.substr(5, 5).empty());
+        CHECK(mutatedNul.substr(2, 1) == "c");
+        CHECK(mutatedNul.substr(3, 3).empty());
+        CHECK(mutatedNul.substr(0, 10) == "abc");
+        CHECK(mutatedNul.substr(0).size() == 3);
+    }
+
+    {
+        const char base[] = "0123456789abcde";
+        const size_t baseCapacity = 15;
+        for (size_t length = 0; length <= baseCapacity; ++length) {
+            for (size_t nulAt = 0; nulAt <= length; ++nulAt) {
+                ftl::string text(base, length);
+                text.data()[nulAt] = '\0';
+                CHECK(text.size() == nulAt);
+                for (size_t position = 0; position <= length + 2;
+                     ++position) {
+                    for (size_t sliceCount = 0;
+                         sliceCount <= length + 2; ++sliceCount) {
+                        ftl::string sub = text.substr(position, sliceCount);
+                        size_t expectedLength = 0;
+                        if (position <= nulAt) {
+                            const size_t remaining = nulAt - position;
+                            expectedLength = sliceCount < remaining
+                                                 ? sliceCount
+                                                 : remaining;
+                        }
+                        CHECK(sub.size() == expectedLength);
+                        for (size_t i = 0; i < expectedLength; ++i) {
+                            CHECK(sub.data()[i] == base[position + i]);
+                        }
+                        CHECK(sub.c_str()[expectedLength] == '\0');
+                        for (size_t i = expectedLength; i < 16; ++i) {
+                            CHECK(sub.data()[i] == '\0');
+                        }
+                    }
+                    ftl::string defaultSub = text.substr(position);
+                    const size_t expectedDefault =
+                        position <= nulAt ? nulAt - position : 0;
+                    CHECK(defaultSub.size() == expectedDefault);
+                    for (size_t i = 0; i < expectedDefault; ++i) {
+                        CHECK(defaultSub.data()[i] == base[position + i]);
+                    }
+                    CHECK(defaultSub.c_str()[expectedDefault] == '\0');
+                    for (size_t i = expectedDefault; i < 16; ++i) {
+                        CHECK(defaultSub.data()[i] == '\0');
+                    }
+                }
+            }
+        }
+    }
+
+    {
+        ftl::string heapNeedleSource("0123456789 abcdefghijklmnopqrstuvwxyz "
+                                      "0123456789 abcdefghijklmnopqrstuvwxyz");
+        ftl::string needle("xyz 012");
+        CHECK(heapNeedleSource.find(needle) == 34);
+        CHECK(heapNeedleSource.find(needle.data()) == 34);
+        CHECK(heapNeedleSource.find('z') == 36);
+        CHECK(heapNeedleSource.find('z', 37) == 74);
+        CHECK(heapNeedleSource.find("missing-token") == ftl::kInvalidIndex);
+        ftl::string repeated("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        CHECK(repeated.find("aaab") == ftl::kInvalidIndex);
+        CHECK(repeated.find("aaaa", 37) == ftl::kInvalidIndex);
+        ftl::string shortNeedle("abababab");
+        CHECK(shortNeedle.find("abab") == 0);
+        CHECK(shortNeedle.find("abab", 1) == 2);
+        CHECK(shortNeedle.find(ftl::string("abab"), 1) == 2);
+        CHECK(shortNeedle.find(ftl::string("ba"), 5) == 5);
+        ftl::string missed("mississippi");
+        CHECK(missed.find(ftl::string("ssissi")) == 2);
+        CHECK(missed.find(ftl::string("issippi")) == 4);
+        ftl::string emptyNeedle;
+        CHECK(missed.find(emptyNeedle) == 0);
+        CHECK(missed.find(emptyNeedle.data()) == 0);
+    }
+
+    {
+        char hay[64];
+        char nd[32];
+        ftl::Uint64 seed = 0x13198A2E03707344ULL;
+        for (int round = 0; round < 600; ++round) {
+            seed ^= seed >> 12;
+            seed ^= seed << 25;
+            seed ^= seed >> 27;
+            const ftl::Uint64 random = seed * 2685821657736338717ULL;
+            const size_t hayLength = static_cast<size_t>(random % 48U);
+            const size_t ndLength =
+                static_cast<size_t>((random >> 8U) % 21U);
+            for (size_t i = 0; i < hayLength; ++i) {
+                hay[i] = static_cast<char>(
+                    'a' + static_cast<int>((random >> (16U + (i & 15U))) % 5U));
+            }
+            for (size_t i = 0; i < ndLength; ++i) {
+                nd[i] = static_cast<char>(
+                    'a' + static_cast<int>((random >> (20U + (i & 7U))) % 5U));
+            }
+            hay[hayLength] = '\0';
+            nd[ndLength] = '\0';
+            ftl::string text(hay, hayLength);
+            ftl::string needle(nd, ndLength);
+            const size_t start =
+                hayLength == 0 ? 0 : static_cast<size_t>(random % (hayLength + 1U));
+            size_t expected = ftl::kInvalidIndex;
+            if (ndLength == 0) {
+                expected = start;
+            } else if (ndLength <= hayLength && start <= hayLength - ndLength) {
+                for (size_t pos = start; pos + ndLength <= hayLength; ++pos) {
+                    if (std::memcmp(hay + pos, nd, ndLength) == 0) {
+                        expected = pos;
+                        break;
+                    }
+                }
+            }
+            CHECK(text.find(needle, start) == expected);
+            CHECK(text.find(needle.data(), start) == expected);
+            const size_t charStart =
+                hayLength == 0 ? 0 : static_cast<size_t>((random >> 4U) % (hayLength + 1U));
+            const char wanted = static_cast<char>('a' + static_cast<int>((random >> 12U) % 6U));
+            size_t expectedChar = ftl::kInvalidIndex;
+            for (size_t pos = charStart; pos < hayLength; ++pos) {
+                if (hay[pos] == wanted) {
+                    expectedChar = pos;
+                    break;
+                }
+            }
+            CHECK(text.find(wanted, charStart) == expectedChar);
+        }
+    }
 }
 
 void TestVector() {
+    static_assert(ftl::IsTriviallyDestructibleV<int>);
+    static_assert(ftl::IsTriviallyDestructibleV<TrivialPair>);
+    static_assert(!ftl::IsTriviallyDestructibleV<Tracked>);
     ftl::vector<int> vector;
     CHECK(vector.empty());
     CHECK(vector.size() == 0);
@@ -471,13 +683,13 @@ void TestVector() {
           *constVector.at(3) == 40);
     CHECK(constVector.at(4) == nullptr);
 
-    ftl::Size sum = 0;
+    size_t sum = 0;
     for (int item : vector) {
-        sum += static_cast<ftl::Size>(item);
+        sum += static_cast<size_t>(item);
     }
     CHECK(sum == 100);
 
-    const ftl::Size oldCapacity = vector.capacity();
+    const size_t oldCapacity = vector.capacity();
     CHECK(vector.reserve(16));
     CHECK(vector.capacity() >= 16);
     CHECK(vector.capacity() >= oldCapacity);
@@ -519,7 +731,7 @@ void TestVector() {
     CHECK(!seq.insert(seq.size() + 1, 1));
     CHECK(seq.size() == 8);
     const int expected[] = {0, 1, 2, 99, 3, 4, 5, 6};
-    for (ftl::Size i = 0; i < seq.size(); ++i) {
+    for (size_t i = 0; i < seq.size(); ++i) {
         CHECK(seq[i] == expected[i]);
     }
     CHECK(seq.erase(3));
@@ -527,14 +739,14 @@ void TestVector() {
     CHECK(!seq.erase(seq.size()));
     CHECK(seq.size() == 7);
     const int erasedExpected[] = {0, 1, 2, 3, 4, 5, 6};
-    for (ftl::Size i = 0; i < seq.size(); ++i) {
+    for (size_t i = 0; i < seq.size(); ++i) {
         CHECK(seq[i] == erasedExpected[i]);
     }
 
     ftl::vector<int> resized;
     CHECK(resized.resize(5));
     CHECK(resized.size() == 5);
-    for (ftl::Size i = 0; i < resized.size(); ++i) {
+    for (size_t i = 0; i < resized.size(); ++i) {
         CHECK(resized[i] == 0);
     }
     CHECK(resized.resize(3));
@@ -555,7 +767,7 @@ void TestVector() {
     first.swap(first);
     CHECK(first.size() == 2);
 
-    ftl::vector<int> initialCap(static_cast<ftl::Size>(10));
+    ftl::vector<int> initialCap(static_cast<size_t>(10));
     CHECK(initialCap.capacity() >= 10);
     CHECK(initialCap.empty());
 
@@ -571,7 +783,7 @@ void TestVector() {
     CHECK(alias.insert(0, alias[0]));
     CHECK(alias.size() == 6);
     const int aliasExpected[] = {1, 1, 2, 3, 1, 2};
-    for (ftl::Size i = 0; i < alias.size(); ++i) {
+    for (size_t i = 0; i < alias.size(); ++i) {
         CHECK(alias[i] == aliasExpected[i]);
     }
     CHECK(alias.insert(3, alias[5]));
@@ -628,12 +840,12 @@ void TestVector() {
     CHECK(Tracked::destroyed == Tracked::constructed);
 
     ftl::vector<OverAligned> over;
-    for (ftl::Uint64 i = 0; i < 17; ++i) {
+    for (uint64_t i = 0; i < 17; ++i) {
         CHECK(over.emplace_back(i));
     }
     CHECK(over.size() == 17);
     CHECK(AddressOf(over.data()) % 64 == 0);
-    for (ftl::Size i = 0; i < over.size(); ++i) {
+    for (size_t i = 0; i < over.size(); ++i) {
         const OverAligned* item = over.at(i);
         CHECK(item != nullptr);
         CHECK(AddressOf(item) % 64 == 0);
@@ -682,6 +894,228 @@ void TestVector() {
           moveOnly[2].value == 2 && moveOnly[3].value == 3);
     CHECK(moveOnly.erase(2));
     CHECK(moveOnly.size() == 3 && moveOnly[2].value == 3);
+
+    {
+        static_assert(ftl::IsTriviallyCopyableV<TrivialPair>,
+                      "TrivialPair must be trivially copyable");
+        static_assert(ftl::IsTriviallyCopyableV<ConstMemberTrivial>,
+                      "ConstMemberTrivial must be trivially copyable");
+        static_assert(ftl::IsTriviallyCopyableV<OverAlignedTrivial>,
+                      "OverAlignedTrivial must be trivially copyable");
+
+        ftl::vector<TrivialPair> pairs;
+        CHECK(pairs.push_back(TrivialPair{1, 10}));
+        CHECK(pairs.push_back(TrivialPair{2, 20}));
+        CHECK(pairs.push_back(TrivialPair{3, 30}));
+        CHECK(pairs.push_back(TrivialPair{4, 40}));
+        CHECK(pairs.size() == 4);
+        CHECK(pairs[0].a == 1 && pairs[0].b == 10);
+        CHECK(pairs[3].a == 4 && pairs[3].b == 40);
+        CHECK(pairs.pop_back());
+        CHECK(pairs.size() == 3);
+        CHECK(pairs[2].a == 3 && pairs[2].b == 30);
+        CHECK(pairs.push_back(TrivialPair{4, 40}));
+        CHECK(pairs.insert(1, TrivialPair{9, 90}));
+        CHECK(pairs.size() == 5);
+        CHECK(pairs[0].a == 1 && pairs[1].a == 9 && pairs[2].a == 2 &&
+              pairs[3].a == 3 && pairs[4].a == 4);
+        CHECK(pairs.erase(2));
+        CHECK(pairs.size() == 4);
+        CHECK(pairs[0].a == 1 && pairs[1].a == 9 && pairs[2].a == 3 &&
+              pairs[3].a == 4);
+        CHECK(pairs.insert(pairs.size(), TrivialPair{5, 50}));
+        CHECK(pairs.size() == 5 && pairs[4].a == 5 && pairs[4].b == 50);
+        CHECK(pairs.reserve(32));
+        CHECK(pairs.size() == 5 && pairs[0].a == 1 && pairs[4].b == 50);
+        CHECK(pairs.erase(0));
+        CHECK(pairs.size() == 4 && pairs[0].a == 9 && pairs[3].b == 50);
+
+        ftl::vector<TrivialPair> pairsCopy(pairs);
+        CHECK(pairsCopy.size() == pairs.size());
+        for (size_t i = 0; i < pairs.size(); ++i) {
+            CHECK(pairsCopy[i].a == pairs[i].a &&
+                  pairsCopy[i].b == pairs[i].b);
+        }
+        pairsCopy[0].a = 100;
+        CHECK(pairs[0].a == 9);
+
+        ftl::vector<TrivialPair> pairsAssigned;
+        CHECK(pairsAssigned.push_back(TrivialPair{7, 70}));
+        pairsAssigned = pairs;
+        CHECK(pairsAssigned.size() == pairs.size());
+        for (size_t i = 0; i < pairs.size(); ++i) {
+            CHECK(pairsAssigned[i].a == pairs[i].a &&
+                  pairsAssigned[i].b == pairs[i].b);
+        }
+        pairsAssigned.clear();
+        CHECK(pairsAssigned.empty());
+        CHECK(pairsAssigned.push_back(TrivialPair{8, 80}));
+        CHECK(pairsAssigned.size() == 1 && pairsAssigned[0].a == 8 &&
+              pairsAssigned[0].b == 80);
+
+        ftl::vector<TrivialPair> aliasPairs;
+        CHECK(aliasPairs.reserve(4));
+        CHECK(aliasPairs.push_back(TrivialPair{1, 10}));
+        CHECK(aliasPairs.push_back(TrivialPair{2, 20}));
+        CHECK(aliasPairs.push_back(TrivialPair{3, 30}));
+        CHECK(aliasPairs.push_back(TrivialPair{4, 40}));
+        CHECK(aliasPairs.size() == aliasPairs.capacity());
+        CHECK(aliasPairs.push_back(aliasPairs[0]));
+        CHECK(aliasPairs.size() == 5);
+        CHECK(aliasPairs[0].a == 1 && aliasPairs[4].a == 1 &&
+              aliasPairs[4].b == 10);
+        CHECK(aliasPairs.push_back(aliasPairs[2]));
+        CHECK(aliasPairs.size() == 6 && aliasPairs[5].a == 3 &&
+              aliasPairs[5].b == 30);
+        CHECK(aliasPairs.insert(1, aliasPairs[4]));
+        CHECK(aliasPairs.size() == 7 && aliasPairs[1].a == 1 &&
+              aliasPairs[2].a == 2);
+
+        ftl::vector<TrivialPair> insertAlias;
+        CHECK(insertAlias.reserve(4));
+        CHECK(insertAlias.push_back(TrivialPair{1, 10}));
+        CHECK(insertAlias.push_back(TrivialPair{2, 20}));
+        CHECK(insertAlias.push_back(TrivialPair{3, 30}));
+        CHECK(insertAlias.push_back(TrivialPair{4, 40}));
+        CHECK(insertAlias.size() == insertAlias.capacity());
+        CHECK(insertAlias.insert(1, insertAlias[0]));
+        CHECK(insertAlias.size() == 5);
+        const int insertAliasExpected[] = {1, 1, 2, 3, 4};
+        for (size_t i = 0; i < insertAlias.size(); ++i) {
+            CHECK(insertAlias[i].a == insertAliasExpected[i]);
+            CHECK(insertAlias[i].b == insertAliasExpected[i] * 10);
+        }
+        CHECK(insertAlias.insert(insertAlias.size(), insertAlias[1]));
+        CHECK(insertAlias.size() == 6 && insertAlias[5].a == 1);
+
+        ftl::vector<ConstMemberTrivial> constants;
+        CHECK(constants.push_back(ConstMemberTrivial(1)));
+        CHECK(constants.push_back(ConstMemberTrivial(2)));
+        CHECK(constants.push_back(ConstMemberTrivial(3)));
+        CHECK(constants.push_back(ConstMemberTrivial(4)));
+        CHECK(constants.pop_back());
+        CHECK(constants.size() == 3 && constants[2].v == 3);
+        CHECK(constants.push_back(ConstMemberTrivial(4)));
+        CHECK(constants.insert(1, ConstMemberTrivial(9)));
+        CHECK(constants.size() == 5);
+        CHECK(constants[0].v == 1 && constants[1].v == 9 &&
+              constants[2].v == 2 && constants[3].v == 3 &&
+              constants[4].v == 4);
+        CHECK(constants.erase(2));
+        CHECK(constants.size() == 4);
+        CHECK(constants[0].v == 1 && constants[1].v == 9 &&
+              constants[2].v == 3 && constants[3].v == 4);
+        CHECK(constants.reserve(16));
+        CHECK(constants.size() == 4 && constants[3].v == 4);
+        ftl::vector<ConstMemberTrivial> constantsCopy(constants);
+        CHECK(constantsCopy.size() == 4);
+        for (size_t i = 0; i < constants.size(); ++i) {
+            CHECK(constantsCopy[i].v == constants[i].v);
+        }
+        ftl::vector<ConstMemberTrivial> constantsAssigned;
+        CHECK(constantsAssigned.push_back(ConstMemberTrivial(7)));
+        constantsAssigned = constants;
+        CHECK(constantsAssigned.size() == 4);
+        for (size_t i = 0; i < constants.size(); ++i) {
+            CHECK(constantsAssigned[i].v == constants[i].v);
+        }
+        constantsAssigned.clear();
+        CHECK(constantsAssigned.empty());
+        CHECK(constantsAssigned.push_back(ConstMemberTrivial(5)));
+        CHECK(constantsAssigned.size() == 1 && constantsAssigned[0].v == 5);
+
+        ftl::vector<ConstMemberTrivial> constAlias;
+        CHECK(constAlias.reserve(4));
+        CHECK(constAlias.push_back(ConstMemberTrivial(1)));
+        CHECK(constAlias.push_back(ConstMemberTrivial(2)));
+        CHECK(constAlias.push_back(ConstMemberTrivial(3)));
+        CHECK(constAlias.push_back(ConstMemberTrivial(4)));
+        CHECK(constAlias.size() == constAlias.capacity());
+        CHECK(constAlias.push_back(constAlias[0]));
+        CHECK(constAlias.size() == 5 && constAlias[4].v == 1);
+        CHECK(constAlias.insert(1, constAlias[0]));
+        CHECK(constAlias.size() == 6);
+        CHECK(constAlias[0].v == 1 && constAlias[1].v == 1 &&
+              constAlias[2].v == 2 && constAlias[3].v == 3 &&
+              constAlias[4].v == 4 && constAlias[5].v == 1);
+
+        ftl::vector<ConstMemberTrivial> constInsertAlias;
+        CHECK(constInsertAlias.reserve(4));
+        CHECK(constInsertAlias.push_back(ConstMemberTrivial(1)));
+        CHECK(constInsertAlias.push_back(ConstMemberTrivial(2)));
+        CHECK(constInsertAlias.push_back(ConstMemberTrivial(3)));
+        CHECK(constInsertAlias.push_back(ConstMemberTrivial(4)));
+        CHECK(constInsertAlias.size() == constInsertAlias.capacity());
+        CHECK(constInsertAlias.insert(2, constInsertAlias[0]));
+        CHECK(constInsertAlias.size() == 5);
+        const int constExpected[] = {1, 2, 1, 3, 4};
+        for (size_t i = 0; i < constInsertAlias.size(); ++i) {
+            CHECK(constInsertAlias[i].v == constExpected[i]);
+        }
+
+        ftl::vector<OverAlignedTrivial> overTrivial;
+        CHECK(overTrivial.push_back(OverAlignedTrivial{1}));
+        CHECK(overTrivial.push_back(OverAlignedTrivial{2}));
+        CHECK(overTrivial.push_back(OverAlignedTrivial{3}));
+        CHECK(overTrivial.push_back(OverAlignedTrivial{4}));
+        CHECK(overTrivial.size() == 4);
+        CHECK(AddressOf(overTrivial.data()) % 64 == 0);
+        for (size_t i = 0; i < overTrivial.size(); ++i) {
+            CHECK(AddressOf(&overTrivial[i]) % 64 == 0);
+            CHECK(overTrivial[i].x == static_cast<int>(i) + 1);
+        }
+        CHECK(overTrivial.insert(2, OverAlignedTrivial{9}));
+        CHECK(overTrivial.size() == 5);
+        CHECK(AddressOf(overTrivial.data()) % 64 == 0);
+        const int overExpected[] = {1, 2, 9, 3, 4};
+        for (size_t i = 0; i < overTrivial.size(); ++i) {
+            CHECK(AddressOf(&overTrivial[i]) % 64 == 0);
+            CHECK(overTrivial[i].x == overExpected[i]);
+        }
+        CHECK(overTrivial.insert(0, overTrivial[2]));
+        CHECK(overTrivial.size() == 6);
+        const int overAliasExpected[] = {9, 1, 2, 9, 3, 4};
+        for (size_t i = 0; i < overTrivial.size(); ++i) {
+            CHECK(AddressOf(&overTrivial[i]) % 64 == 0);
+            CHECK(overTrivial[i].x == overAliasExpected[i]);
+        }
+        CHECK(overTrivial.erase(3));
+        CHECK(overTrivial.size() == 5);
+        const int overErasedExpected[] = {9, 1, 2, 3, 4};
+        for (size_t i = 0; i < overTrivial.size(); ++i) {
+            CHECK(AddressOf(&overTrivial[i]) % 64 == 0);
+            CHECK(overTrivial[i].x == overErasedExpected[i]);
+        }
+        CHECK(overTrivial.reserve(32));
+        CHECK(overTrivial.size() == 5);
+        CHECK(AddressOf(overTrivial.data()) % 64 == 0);
+        for (size_t i = 0; i < overTrivial.size(); ++i) {
+            CHECK(AddressOf(&overTrivial[i]) % 64 == 0);
+            CHECK(overTrivial[i].x == overErasedExpected[i]);
+        }
+        ftl::vector<OverAlignedTrivial> overTrivialCopy(overTrivial);
+        CHECK(overTrivialCopy.size() == overTrivial.size());
+        CHECK(AddressOf(overTrivialCopy.data()) % 64 == 0);
+        for (size_t i = 0; i < overTrivialCopy.size(); ++i) {
+            CHECK(AddressOf(&overTrivialCopy[i]) % 64 == 0);
+            CHECK(overTrivialCopy[i].x == overErasedExpected[i]);
+        }
+        ftl::vector<OverAlignedTrivial> overAssigned;
+        CHECK(overAssigned.push_back(OverAlignedTrivial{8}));
+        overAssigned = overTrivial;
+        CHECK(overAssigned.size() == overTrivial.size());
+        CHECK(AddressOf(overAssigned.data()) % 64 == 0);
+        for (size_t i = 0; i < overAssigned.size(); ++i) {
+            CHECK(AddressOf(&overAssigned[i]) % 64 == 0);
+            CHECK(overAssigned[i].x == overErasedExpected[i]);
+        }
+        overAssigned.clear();
+        CHECK(overAssigned.empty());
+        CHECK(overAssigned.push_back(OverAlignedTrivial{6}));
+        CHECK(AddressOf(overAssigned.data()) % 64 == 0);
+        CHECK(AddressOf(&overAssigned[0]) % 64 == 0);
+        CHECK(overAssigned[0].x == 6);
+    }
 }
 
 void TestDeque() {
@@ -699,7 +1133,7 @@ void TestDeque() {
     CHECK(deque.push_front(0));
     CHECK(deque.size() == 4);
     for (int i = 0; i < 4; ++i) {
-        CHECK(deque[static_cast<ftl::Size>(i)] == i);
+        CHECK(deque[static_cast<size_t>(i)] == i);
     }
     CHECK(deque.front() == 0 && deque.back() == 3);
     for (int i = 4; i < 20; ++i) {
@@ -707,13 +1141,13 @@ void TestDeque() {
     }
     CHECK(deque.size() == 20);
     for (int i = 0; i < 20; ++i) {
-        CHECK(deque[static_cast<ftl::Size>(i)] == i);
+        CHECK(deque[static_cast<size_t>(i)] == i);
     }
     for (int i = 0; i < 10; ++i) {
         CHECK(deque.pop_front());
     }
     for (int i = 10; i < 20; ++i) {
-        CHECK(deque[static_cast<ftl::Size>(i - 10)] == i);
+        CHECK(deque[static_cast<size_t>(i - 10)] == i);
     }
     CHECK(deque.size() == 10);
     CHECK(deque.pop_back());
@@ -736,7 +1170,7 @@ void TestDeque() {
     }
     CHECK(wrap.size() == 7);
     for (int i = 0; i < 7; ++i) {
-        CHECK(wrap[static_cast<ftl::Size>(i)] == 5 + i);
+        CHECK(wrap[static_cast<size_t>(i)] == 5 + i);
     }
     CHECK(wrap.at(7) == nullptr);
     CHECK(wrap.front() == 5 && wrap.back() == 11);
@@ -750,7 +1184,7 @@ void TestDeque() {
 
     ftl::deque<int> copy(wrap);
     CHECK(copy.size() == wrap.size());
-    for (ftl::Size i = 0; i < wrap.size(); ++i) {
+    for (size_t i = 0; i < wrap.size(); ++i) {
         CHECK(copy[i] == wrap[i]);
     }
     CHECK(wrap.pop_back());
@@ -1033,7 +1467,7 @@ void TestHashMap() {
     for (int i = 0; i < count; ++i) {
         CHECK(map.insert(i, i * 3));
     }
-    CHECK(map.size() == static_cast<ftl::Size>(count));
+    CHECK(map.size() == static_cast<size_t>(count));
     CHECK(map.capacity() >= map.size());
     for (int i = 0; i < count; ++i) {
         const int* found = map.find(i);
@@ -1042,7 +1476,7 @@ void TestHashMap() {
     for (int i = 0; i < count; i += 2) {
         CHECK(map.erase(i));
     }
-    CHECK(map.size() == static_cast<ftl::Size>(count / 2));
+    CHECK(map.size() == static_cast<size_t>(count / 2));
     for (int i = 0; i < count; ++i) {
         if ((i & 1) == 0) {
             CHECK(map.find(i) == nullptr);
@@ -1089,9 +1523,9 @@ void TestHashMap() {
     swapped.swap(map);
     CHECK(map.find(42) != nullptr && map.size() == 1);
     CHECK(swapped.find(42) == nullptr);
-    CHECK(swapped.size() == static_cast<ftl::Size>(count / 2));
+    CHECK(swapped.size() == static_cast<size_t>(count / 2));
     swapped.swap(swapped);
-    CHECK(swapped.size() == static_cast<ftl::Size>(count / 2));
+    CHECK(swapped.size() == static_cast<size_t>(count / 2));
 
     const ftl::hashMap<int, int>& constMap = swapped;
     CHECK(constMap.find(1) != nullptr && *constMap.find(1) == 3);
@@ -1303,6 +1737,61 @@ void TestHashMap() {
     CHECK(mapValue != nullptr);
     CHECK(AddressOf(mapValue) % 64 == 0);
     CHECK(mapValue->value == 7);
+
+    ftl::hashMap<ftl::Uint64, ftl::Uint8> narrow;
+    CHECK(narrow.insert(static_cast<ftl::Uint64>(7), 1u));
+    CHECK(narrow.insert(static_cast<ftl::Uint64>(7), 2u));
+    CHECK(narrow.find(static_cast<ftl::Uint64>(7)) != nullptr &&
+          *narrow.find(static_cast<ftl::Uint64>(7)) == 2u);
+
+    {
+        ftl::hashMap<ftl::Uint64, ftl::Uint64> churn;
+        ftl::Uint64 reference[4096];
+        for (ftl::Uint64& slot : reference) {
+            slot = 0;
+        }
+        ftl::Uint64 state = 0x243F6A8885A308D3ULL;
+        for (int i = 0; i < 30000; ++i) {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            const ftl::Uint64 random = state * 2685821657736338717ULL;
+            const ftl::Uint64 churnKey = random & 4095u;
+            const ftl::Uint64 churnValue = (random >> 16) | 1ULL;
+            switch ((random >> 32) % 3) {
+            case 0:
+                CHECK(churn.insert(churnKey, churnValue));
+                reference[churnKey] = churnValue;
+                break;
+            case 1: {
+                const ftl::Uint64* found = churn.find(churnKey);
+                if (reference[churnKey] == 0) {
+                    CHECK(found == nullptr);
+                } else {
+                    CHECK(found != nullptr && *found == reference[churnKey]);
+                }
+                break;
+            }
+            default:
+                if (reference[churnKey] == 0) {
+                    CHECK(!churn.erase(churnKey));
+                } else {
+                    CHECK(churn.erase(churnKey));
+                    reference[churnKey] = 0;
+                }
+                break;
+            }
+        }
+        CHECK(churn.size() <= churn.capacity());
+        for (ftl::Uint64 scanKey = 0; scanKey < 4096; ++scanKey) {
+            const ftl::Uint64* found = churn.find(scanKey);
+            if (reference[scanKey] == 0) {
+                CHECK(found == nullptr);
+            } else {
+                CHECK(found != nullptr && *found == reference[scanKey]);
+            }
+        }
+    }
 }
 
 void TestArrayAndSpan() {
@@ -1519,7 +2008,7 @@ void TestOptional() {
     CHECK(holder.has_value() && holder->text == "new-heap-value-1234567890");
 
     ftl::optional<OverAligned> overAligned;
-    OverAligned& overRef = overAligned.emplace(static_cast<ftl::Uint64>(5));
+    OverAligned& overRef = overAligned.emplace(static_cast<uint64_t>(5));
     CHECK(AddressOf(&overRef) % 64 == 0);
     CHECK(overAligned->value == 5);
 }
@@ -1751,7 +2240,7 @@ void TestPtr() {
     }
     CHECK(Tracked::live == 0);
     ftl::uniquePtr<OverAligned> overUnique =
-        ftl::make_unique<OverAligned>(static_cast<ftl::Uint64>(9));
+        ftl::make_unique<OverAligned>(static_cast<uint64_t>(9));
     CHECK(AddressOf(overUnique.get()) % 64 == 0);
     CHECK(overUnique->value == 9);
 
@@ -1877,7 +2366,7 @@ void TestPtr() {
 
     {
         ftl::sharedPtr<OverAligned> overShared =
-            ftl::make_shared<OverAligned>(static_cast<ftl::Uint64>(12));
+            ftl::make_shared<OverAligned>(static_cast<uint64_t>(12));
         CHECK(overShared);
         CHECK(AddressOf(overShared.get()) % 64 == 0);
         CHECK(overShared->value == 12);

@@ -4,22 +4,15 @@
 // AES-128/AES-256, CTR и AES-GCM.
 //
 // Table-free software path uses exponentiation in GF(2^8) instead of S-box
-// tables (no formal side-channel audit is claimed). On x86/x86_64 with AES-NI
-// the hardware path is selected at runtime; define
-// SF_CRYPTO_FORCE_SOFTWARE_AES=1 to force the software path. AES-NI local
-// vector temporaries are not register-scrub guaranteed; only the key schedule
-// held in memory is wiped by the owning object.
+// tables (no formal side-channel audit is claimed). On x86/x86_64 AES-NI and
+// PCLMULQDQ paths are selected at runtime; define
+// SF_CRYPTO_FORCE_SOFTWARE_AES=1 or SF_CRYPTO_DISABLE_SIMD to force software.
+// Hardware vector temporaries are not register-scrub guaranteed; only the key
+// schedule held in memory is wiped by the owning object.
 
 #include "crypto_detail.hpp"
+#include "crypto_simd.hpp"
 #include "sha256.hpp"
-
-#if !defined(SF_CRYPTO_FORCE_SOFTWARE_AES) && \
-    (defined(__x86_64__) || defined(__i386__)) && \
-    (defined(__GNUC__) || defined(__clang__))
-#  define SF_CRYPTO_HAVE_AESNI 1
-#  include <emmintrin.h>
-#  include <wmmintrin.h>
-#endif
 
 namespace ftl::sf {
 
@@ -250,52 +243,72 @@ inline void AesDecryptBlockSw(const u8* roundKeys, u32 rounds, const u8* in,
     CryptoSecureZero(state, sizeof(state));
 }
 
-#if defined(SF_CRYPTO_HAVE_AESNI)
+#if FTL_CRYPTO_X86_SIMD
 // Local __m128i temporaries are not scrubbed: assignments of zero are dead
 // stores optimized out and no architectural register-clear is assumed.
-__attribute__((target("aes,sse2")))
-inline void AesNiEncryptBlock(const u8* roundKeys, u32 rounds, const u8* in,
-                              u8* out) noexcept {
-    __m128i m;
-    __builtin_memcpy(&m, in, 16);
-    __m128i k;
-    __builtin_memcpy(&k, roundKeys, 16);
-    m = _mm_xor_si128(m, k);
+inline __m128i AesNiLoad128(const u8* src) noexcept {
+    __m128i value;
+    __builtin_memcpy(&value, src, 16);
+    return value;
+}
+
+inline void AesNiStore128(u8* dst, __m128i value) noexcept {
+    __builtin_memcpy(dst, &value, 16);
+}
+
+FTL_CRYPTO_TARGET_AESNI inline __m128i AesNiEncryptVec(
+    const u8* roundKeys, u32 rounds, __m128i block) noexcept {
+    block = _mm_xor_si128(block, AesNiLoad128(roundKeys));
     for (u32 round = 1; round < rounds; ++round) {
-        __builtin_memcpy(&k, roundKeys + static_cast<usize>(round) * 16u, 16);
-        m = _mm_aesenc_si128(m, k);
+        __m128i key = AesNiLoad128(roundKeys + static_cast<usize>(round) * 16u);
+        block = _mm_aesenc_si128(block, key);
     }
-    __builtin_memcpy(&k, roundKeys + static_cast<usize>(rounds) * 16u, 16);
-    m = _mm_aesenclast_si128(m, k);
-    __builtin_memcpy(out, &m, 16);
+    __m128i lastKey =
+        AesNiLoad128(roundKeys + static_cast<usize>(rounds) * 16u);
+    return _mm_aesenclast_si128(block, lastKey);
 }
 
-__attribute__((target("aes,sse2")))
-inline void AesNiDecryptBlock(const u8* roundKeys, u32 rounds, const u8* in,
-                              u8* out) noexcept {
-    __m128i m;
-    __builtin_memcpy(&m, in, 16);
-    __m128i k;
-    __builtin_memcpy(&k, roundKeys + static_cast<usize>(rounds) * 16u, 16);
-    m = _mm_xor_si128(m, k);
+FTL_CRYPTO_TARGET_AESNI __attribute__((noinline)) inline void AesNiEncryptBlock(
+    const u8* roundKeys, u32 rounds, const u8* in, u8* out) noexcept {
+    __m128i block = AesNiLoad128(in);
+    block = AesNiEncryptVec(roundKeys, rounds, block);
+    AesNiStore128(out, block);
+}
+
+FTL_CRYPTO_TARGET_AESNI __attribute__((noinline)) inline void AesNiDecryptBlock(
+    const u8* roundKeys, u32 rounds, const u8* in, u8* out) noexcept {
+    __m128i block = AesNiLoad128(in);
+    __m128i key =
+        AesNiLoad128(roundKeys + static_cast<usize>(rounds) * 16u);
+    block = _mm_xor_si128(block, key);
     for (u32 round = rounds - 1; round >= 1; --round) {
-        __builtin_memcpy(&k, roundKeys + static_cast<usize>(round) * 16u, 16);
-        k = _mm_aesimc_si128(k);
-        m = _mm_aesdec_si128(m, k);
+        key = AesNiLoad128(roundKeys + static_cast<usize>(round) * 16u);
+        key = _mm_aesimc_si128(key);
+        block = _mm_aesdec_si128(block, key);
     }
-    __builtin_memcpy(&k, roundKeys, 16);
-    m = _mm_aesdeclast_si128(m, k);
-    __builtin_memcpy(out, &m, 16);
+    key = AesNiLoad128(roundKeys);
+    block = _mm_aesdeclast_si128(block, key);
+    AesNiStore128(out, block);
+}
+
+FTL_CRYPTO_TARGET_AESNI inline __m128i AesNiMakeCounter(
+    u64 high, u64 low) noexcept {
+    return _mm_set_epi64x(
+        static_cast<long long>(__builtin_bswap64(low)),
+        static_cast<long long>(__builtin_bswap64(high)));
+}
+
+inline void AesNiIncrementCounter(u64& high, u64& low) noexcept {
+    ++low;
+    if (low == 0) {
+        ++high;
+    }
 }
 #endif
 
-inline bool AesNiAvailable() noexcept {
-#if defined(SF_CRYPTO_HAVE_AESNI)
-    return __builtin_cpu_supports("aes") != 0;
-#else
-    return false;
-#endif
-}
+template <typename AesType>
+inline bool AesCtrXorImpl(const AesType& aes, const u8* counterBlock,
+                          const u8* in, u8* out, usize len) noexcept;
 
 class AesCore {
 public:
@@ -322,12 +335,15 @@ public:
 
     bool IsInitialized() const noexcept { return initialized_; }
 
+    const u8* RoundKeysData() const noexcept { return roundKeys_; }
+    u32 RoundCount() const noexcept { return rounds_; }
+
     bool EncryptBlock(const u8* in, u8* out) const noexcept {
         if (!initialized_ || in == nullptr || out == nullptr) {
             return false;
         }
-#if defined(SF_CRYPTO_HAVE_AESNI)
-        if (AesNiAvailable()) {
+#if FTL_CRYPTO_X86_SIMD
+        if (CryptoHasAesNi()) {
             AesNiEncryptBlock(roundKeys_, rounds_, in, out);
             return true;
         }
@@ -340,8 +356,8 @@ public:
         if (!initialized_ || in == nullptr || out == nullptr) {
             return false;
         }
-#if defined(SF_CRYPTO_HAVE_AESNI)
-        if (AesNiAvailable()) {
+#if FTL_CRYPTO_X86_SIMD
+        if (CryptoHasAesNi()) {
             AesNiDecryptBlock(roundKeys_, rounds_, in, out);
             return true;
         }
@@ -388,6 +404,14 @@ public:
     }
 
 private:
+    template <typename AesType>
+    friend bool detail::AesCtrXorImpl(const AesType& aes,
+                                      const u8* counterBlock, const u8* in,
+                                      u8* out, usize len) noexcept;
+
+    const u8* RoundKeysData() const noexcept { return core_.RoundKeysData(); }
+    u32 RoundCount() const noexcept { return core_.RoundCount(); }
+
     detail::AesCore core_;
 };
 
@@ -421,10 +445,111 @@ public:
     }
 
 private:
+    template <typename AesType>
+    friend bool detail::AesCtrXorImpl(const AesType& aes,
+                                      const u8* counterBlock, const u8* in,
+                                      u8* out, usize len) noexcept;
+
+    const u8* RoundKeysData() const noexcept { return core_.RoundKeysData(); }
+    u32 RoundCount() const noexcept { return core_.RoundCount(); }
+
     detail::AesCore core_;
 };
 
 namespace detail {
+
+#if FTL_CRYPTO_X86_SIMD
+FTL_CRYPTO_TARGET_AESNI __attribute__((noinline)) inline void AesCtrXorHw(
+    const u8* roundKeys, u32 rounds, const u8* counterBlock, const u8* in,
+    u8* out, usize len) noexcept {
+    u64 high = CryptoLoadBE64(counterBlock);
+    u64 low = CryptoLoadBE64(counterBlock + 8);
+    usize offset = 0;
+    while (len - offset >= 128) {
+        __m128i c0 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i c1 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i c2 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i c3 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i c4 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i c5 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i c6 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i c7 = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i key = AesNiLoad128(roundKeys);
+        __m128i b0 = _mm_xor_si128(c0, key);
+        __m128i b1 = _mm_xor_si128(c1, key);
+        __m128i b2 = _mm_xor_si128(c2, key);
+        __m128i b3 = _mm_xor_si128(c3, key);
+        __m128i b4 = _mm_xor_si128(c4, key);
+        __m128i b5 = _mm_xor_si128(c5, key);
+        __m128i b6 = _mm_xor_si128(c6, key);
+        __m128i b7 = _mm_xor_si128(c7, key);
+        for (u32 round = 1; round < rounds; ++round) {
+            key = AesNiLoad128(roundKeys + static_cast<usize>(round) * 16u);
+            b0 = _mm_aesenc_si128(b0, key);
+            b1 = _mm_aesenc_si128(b1, key);
+            b2 = _mm_aesenc_si128(b2, key);
+            b3 = _mm_aesenc_si128(b3, key);
+            b4 = _mm_aesenc_si128(b4, key);
+            b5 = _mm_aesenc_si128(b5, key);
+            b6 = _mm_aesenc_si128(b6, key);
+            b7 = _mm_aesenc_si128(b7, key);
+        }
+        key = AesNiLoad128(roundKeys + static_cast<usize>(rounds) * 16u);
+        b0 = _mm_aesenclast_si128(b0, key);
+        b1 = _mm_aesenclast_si128(b1, key);
+        b2 = _mm_aesenclast_si128(b2, key);
+        b3 = _mm_aesenclast_si128(b3, key);
+        b4 = _mm_aesenclast_si128(b4, key);
+        b5 = _mm_aesenclast_si128(b5, key);
+        b6 = _mm_aesenclast_si128(b6, key);
+        b7 = _mm_aesenclast_si128(b7, key);
+        AesNiStore128(out + offset,
+                      _mm_xor_si128(AesNiLoad128(in + offset), b0));
+        AesNiStore128(out + offset + 16u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 16u), b1));
+        AesNiStore128(out + offset + 32u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 32u), b2));
+        AesNiStore128(out + offset + 48u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 48u), b3));
+        AesNiStore128(out + offset + 64u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 64u), b4));
+        AesNiStore128(out + offset + 80u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 80u), b5));
+        AesNiStore128(out + offset + 96u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 96u), b6));
+        AesNiStore128(out + offset + 112u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 112u), b7));
+        offset += 128u;
+    }
+    while (len - offset >= 16) {
+        __m128i counter = AesNiMakeCounter(high, low);
+        AesNiIncrementCounter(high, low);
+        __m128i stream = AesNiEncryptVec(roundKeys, rounds, counter);
+        AesNiStore128(out + offset,
+                      _mm_xor_si128(AesNiLoad128(in + offset), stream));
+        offset += 16u;
+    }
+    if (offset < len) {
+        usize take = len - offset;
+        __m128i counter = AesNiMakeCounter(high, low);
+        __m128i stream = AesNiEncryptVec(roundKeys, rounds, counter);
+        u8 streamBytes[16];
+        AesNiStore128(streamBytes, stream);
+        for (usize i = 0; i < take; ++i) {
+            out[offset + i] = static_cast<u8>(in[offset + i] ^ streamBytes[i]);
+        }
+        CryptoSecureZero(streamBytes, sizeof(streamBytes));
+    }
+}
+#endif
 
 template <typename AesType>
 inline bool AesCtrXorImpl(const AesType& aes, const u8* counterBlock,
@@ -444,16 +569,23 @@ inline bool AesCtrXorImpl(const AesType& aes, const u8* counterBlock,
     if (CryptoLoadBE64(counterBlock) == 0xFFFFFFFFFFFFFFFFull && sum < low) {
         return false;
     }
+    if (!aes.IsInitialized()) {
+        return false;
+    }
+    const u8* roundKeys = aes.RoundKeysData();
+    u32 rounds = aes.RoundCount();
+#if FTL_CRYPTO_X86_SIMD
+    if (CryptoHasAesNi() && rounds >= 10u && rounds <= 14u) {
+        AesCtrXorHw(roundKeys, rounds, counterBlock, in, out, len);
+        return true;
+    }
+#endif
     u8 counter[16];
     CryptoCopy(counter, counterBlock, 16);
     u8 keystream[16];
     usize offset = 0;
     while (offset < len) {
-        if (!aes.EncryptBlock(counter, keystream)) {
-            CryptoSecureZero(counter, sizeof(counter));
-            CryptoSecureZero(keystream, sizeof(keystream));
-            return false;
-        }
+        AesEncryptBlockSw(roundKeys, rounds, counter, keystream);
         usize remaining = len - offset;
         usize take = remaining < 16 ? remaining : 16;
         for (usize i = 0; i < take; ++i) {
@@ -528,6 +660,465 @@ inline void AesGhashFeed(u8 state[16], const u8 h[16], const u8* data,
         AesGhashMul(state, h);
     }
 }
+
+#if FTL_CRYPTO_X86_SIMD
+// GHASH operates in the polynomial basis (bit p = coefficient of x^p), which
+// matches PCLMULQDQ; AesGcmToPoly bit-reverses each byte into that basis.
+FTL_CRYPTO_TARGET_PCLMUL inline __m128i AesGcmToPoly(__m128i value) noexcept {
+    const __m128i lowMask = _mm_set1_epi8(static_cast<char>(0x0F));
+    const __m128i lut = _mm_setr_epi8(
+        static_cast<char>(0x0), static_cast<char>(0x8),
+        static_cast<char>(0x4), static_cast<char>(0xC),
+        static_cast<char>(0x2), static_cast<char>(0xA),
+        static_cast<char>(0x6), static_cast<char>(0xE),
+        static_cast<char>(0x1), static_cast<char>(0x9),
+        static_cast<char>(0x5), static_cast<char>(0xD),
+        static_cast<char>(0x3), static_cast<char>(0xB),
+        static_cast<char>(0x7), static_cast<char>(0xF));
+    __m128i lo = _mm_and_si128(value, lowMask);
+    __m128i hi = _mm_and_si128(_mm_srli_epi16(value, 4), lowMask);
+    __m128i loRev = _mm_shuffle_epi8(lut, lo);
+    __m128i hiRev = _mm_shuffle_epi8(lut, hi);
+    return _mm_or_si128(_mm_slli_epi16(loRev, 4), hiRev);
+}
+
+FTL_CRYPTO_TARGET_PCLMUL inline void AesGcmMulAdd(
+    __m128i a, __m128i b, __m128i& accLo, __m128i& accHi) noexcept {
+    __m128i p00 = _mm_clmulepi64_si128(a, b, 0x00);
+    __m128i p11 = _mm_clmulepi64_si128(a, b, 0x11);
+    __m128i aMix = _mm_xor_si128(a, _mm_srli_si128(a, 8));
+    __m128i bMix = _mm_xor_si128(b, _mm_srli_si128(b, 8));
+    __m128i pMix = _mm_clmulepi64_si128(aMix, bMix, 0x00);
+    __m128i mid = _mm_xor_si128(_mm_xor_si128(pMix, p00), p11);
+    accLo = _mm_xor_si128(accLo, _mm_xor_si128(p00, _mm_slli_si128(mid, 8)));
+    accHi = _mm_xor_si128(accHi, _mm_xor_si128(p11, _mm_srli_si128(mid, 8)));
+}
+
+FTL_CRYPTO_TARGET_PCLMUL inline __m128i AesGcmReduce(
+    __m128i lo, __m128i hi) noexcept {
+    const __m128i poly = _mm_set1_epi64x(static_cast<long long>(0x87));
+    __m128i lowFold = _mm_clmulepi64_si128(hi, poly, 0x00);
+    __m128i highFold = _mm_clmulepi64_si128(hi, poly, 0x11);
+    __m128i carry = _mm_srli_si128(highFold, 8);
+    __m128i secondFold = _mm_clmulepi64_si128(carry, poly, 0x00);
+    __m128i result = _mm_xor_si128(lo, lowFold);
+    result = _mm_xor_si128(result, _mm_slli_si128(highFold, 8));
+    result = _mm_xor_si128(result, secondFold);
+    return result;
+}
+
+FTL_CRYPTO_TARGET_PCLMUL inline __m128i AesGcmMul(
+    __m128i a, __m128i b) noexcept {
+    __m128i lo = _mm_setzero_si128();
+    __m128i hi = _mm_setzero_si128();
+    AesGcmMulAdd(a, b, lo, hi);
+    return AesGcmReduce(lo, hi);
+}
+
+struct AesGcmHashPowers {
+    __m128i h1;
+    __m128i h2;
+    __m128i h3;
+    __m128i h4;
+    __m128i h5;
+    __m128i h6;
+    __m128i h7;
+    __m128i h8;
+};
+
+FTL_CRYPTO_TARGET_PCLMUL inline __m128i AesGcmGhash4Bytes(
+    __m128i state, const AesGcmHashPowers* powers,
+    const u8* data) noexcept {
+    __m128i x0 = AesGcmToPoly(AesNiLoad128(data));
+    __m128i x1 = AesGcmToPoly(AesNiLoad128(data + 16u));
+    __m128i x2 = AesGcmToPoly(AesNiLoad128(data + 32u));
+    __m128i x3 = AesGcmToPoly(AesNiLoad128(data + 48u));
+    __m128i lo = _mm_setzero_si128();
+    __m128i hi = _mm_setzero_si128();
+    AesGcmMulAdd(_mm_xor_si128(state, x0), powers->h4, lo, hi);
+    AesGcmMulAdd(x1, powers->h3, lo, hi);
+    AesGcmMulAdd(x2, powers->h2, lo, hi);
+    AesGcmMulAdd(x3, powers->h1, lo, hi);
+    return AesGcmReduce(lo, hi);
+}
+
+FTL_CRYPTO_TARGET_PCLMUL inline __m128i AesGcmGhash8Bytes(
+    __m128i state, const AesGcmHashPowers* powers,
+    const u8* data) noexcept {
+    __m128i x0 = AesGcmToPoly(AesNiLoad128(data));
+    __m128i x1 = AesGcmToPoly(AesNiLoad128(data + 16u));
+    __m128i x2 = AesGcmToPoly(AesNiLoad128(data + 32u));
+    __m128i x3 = AesGcmToPoly(AesNiLoad128(data + 48u));
+    __m128i x4 = AesGcmToPoly(AesNiLoad128(data + 64u));
+    __m128i x5 = AesGcmToPoly(AesNiLoad128(data + 80u));
+    __m128i x6 = AesGcmToPoly(AesNiLoad128(data + 96u));
+    __m128i x7 = AesGcmToPoly(AesNiLoad128(data + 112u));
+    __m128i lo = _mm_setzero_si128();
+    __m128i hi = _mm_setzero_si128();
+    AesGcmMulAdd(_mm_xor_si128(state, x0), powers->h8, lo, hi);
+    AesGcmMulAdd(x1, powers->h7, lo, hi);
+    AesGcmMulAdd(x2, powers->h6, lo, hi);
+    AesGcmMulAdd(x3, powers->h5, lo, hi);
+    AesGcmMulAdd(x4, powers->h4, lo, hi);
+    AesGcmMulAdd(x5, powers->h3, lo, hi);
+    AesGcmMulAdd(x6, powers->h2, lo, hi);
+    AesGcmMulAdd(x7, powers->h1, lo, hi);
+    return AesGcmReduce(lo, hi);
+}
+
+FTL_CRYPTO_TARGET_PCLMUL inline __m128i AesGcmGhashBytes(
+    __m128i state, const AesGcmHashPowers* powers, const u8* data,
+    usize len) noexcept {
+    if (len == 0) {
+        return state;
+    }
+    usize offset = 0;
+    while (len - offset >= 128u) {
+        state = AesGcmGhash8Bytes(state, powers, data + offset);
+        offset += 128u;
+    }
+    while (len - offset >= 64u) {
+        state = AesGcmGhash4Bytes(state, powers, data + offset);
+        offset += 64u;
+    }
+    while (len - offset >= 16u) {
+        __m128i block = AesGcmToPoly(AesNiLoad128(data + offset));
+        state = AesGcmMul(_mm_xor_si128(state, block), powers->h1);
+        offset += 16u;
+    }
+    if (offset < len) {
+        u8 last[16];
+        CryptoZero(last, sizeof(last));
+        usize remaining = len - offset;
+        for (usize i = 0; i < remaining; ++i) {
+            last[i] = data[offset + i];
+        }
+        __m128i block = AesGcmToPoly(AesNiLoad128(last));
+        state = AesGcmMul(_mm_xor_si128(state, block), powers->h1);
+        CryptoSecureZero(last, sizeof(last));
+    }
+    return state;
+}
+
+FTL_CRYPTO_TARGET_AES_PCLMUL inline bool AesGcmSetupHw(
+    const u8* roundKeys, u32 rounds, const u8* nonce, usize nonceLen,
+    AesGcmHashPowers* powers, u8 j0[16]) noexcept {
+    __m128i zero = _mm_setzero_si128();
+    __m128i hBytes = AesNiEncryptVec(roundKeys, rounds, zero);
+    __m128i h = AesGcmToPoly(hBytes);
+    powers->h1 = h;
+    powers->h2 = AesGcmMul(h, h);
+    powers->h3 = AesGcmMul(powers->h2, h);
+    powers->h4 = AesGcmMul(powers->h2, powers->h2);
+    powers->h5 = AesGcmMul(powers->h4, h);
+    powers->h6 = AesGcmMul(powers->h4, powers->h2);
+    powers->h7 = AesGcmMul(powers->h4, powers->h3);
+    powers->h8 = AesGcmMul(powers->h4, powers->h4);
+    if (nonceLen == 12) {
+        CryptoCopy(j0, nonce, 12);
+        j0[12] = 0;
+        j0[13] = 0;
+        j0[14] = 0;
+        j0[15] = 1;
+        return true;
+    }
+    if (static_cast<u64>(nonceLen) > (0xFFFFFFFFFFFFFFFFull >> 3)) {
+        return false;
+    }
+    __m128i state = AesGcmGhashBytes(zero, powers, nonce, nonceLen);
+    u8 lengthBlock[16];
+    CryptoZero(lengthBlock, sizeof(lengthBlock));
+    CryptoStoreBE64(lengthBlock + 8, static_cast<u64>(nonceLen) * 8u);
+    __m128i lengthPoly = AesGcmToPoly(AesNiLoad128(lengthBlock));
+    state = AesGcmMul(_mm_xor_si128(state, lengthPoly), h);
+    AesNiStore128(j0, AesGcmToPoly(state));
+    CryptoSecureZero(lengthBlock, sizeof(lengthBlock));
+    return true;
+}
+
+FTL_CRYPTO_TARGET_AESNI __attribute__((noinline)) inline void AesGcmCtrHw(
+    const u8* roundKeys, u32 rounds, const u8* j0, const u8* in, u8* out,
+    usize len) noexcept {
+    if (len == 0) {
+        return;
+    }
+    u64 high = CryptoLoadBE64(j0);
+    u64 lowBase = CryptoLoadBE64(j0 + 8) & 0xFFFFFFFF00000000ull;
+    u32 ctr = static_cast<u32>(CryptoLoadBE32(j0 + 12) + 1u);
+    usize offset = 0;
+    while (len - offset >= 128u) {
+        __m128i c0 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c1 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c2 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c3 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c4 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c5 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c6 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c7 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i key = AesNiLoad128(roundKeys);
+        __m128i b0 = _mm_xor_si128(c0, key);
+        __m128i b1 = _mm_xor_si128(c1, key);
+        __m128i b2 = _mm_xor_si128(c2, key);
+        __m128i b3 = _mm_xor_si128(c3, key);
+        __m128i b4 = _mm_xor_si128(c4, key);
+        __m128i b5 = _mm_xor_si128(c5, key);
+        __m128i b6 = _mm_xor_si128(c6, key);
+        __m128i b7 = _mm_xor_si128(c7, key);
+        for (u32 round = 1; round < rounds; ++round) {
+            key = AesNiLoad128(roundKeys + static_cast<usize>(round) * 16u);
+            b0 = _mm_aesenc_si128(b0, key);
+            b1 = _mm_aesenc_si128(b1, key);
+            b2 = _mm_aesenc_si128(b2, key);
+            b3 = _mm_aesenc_si128(b3, key);
+            b4 = _mm_aesenc_si128(b4, key);
+            b5 = _mm_aesenc_si128(b5, key);
+            b6 = _mm_aesenc_si128(b6, key);
+            b7 = _mm_aesenc_si128(b7, key);
+        }
+        key = AesNiLoad128(roundKeys + static_cast<usize>(rounds) * 16u);
+        b0 = _mm_aesenclast_si128(b0, key);
+        b1 = _mm_aesenclast_si128(b1, key);
+        b2 = _mm_aesenclast_si128(b2, key);
+        b3 = _mm_aesenclast_si128(b3, key);
+        b4 = _mm_aesenclast_si128(b4, key);
+        b5 = _mm_aesenclast_si128(b5, key);
+        b6 = _mm_aesenclast_si128(b6, key);
+        b7 = _mm_aesenclast_si128(b7, key);
+        AesNiStore128(out + offset,
+                      _mm_xor_si128(AesNiLoad128(in + offset), b0));
+        AesNiStore128(out + offset + 16u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 16u), b1));
+        AesNiStore128(out + offset + 32u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 32u), b2));
+        AesNiStore128(out + offset + 48u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 48u), b3));
+        AesNiStore128(out + offset + 64u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 64u), b4));
+        AesNiStore128(out + offset + 80u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 80u), b5));
+        AesNiStore128(out + offset + 96u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 96u), b6));
+        AesNiStore128(out + offset + 112u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 112u), b7));
+        offset += 128u;
+    }
+    while (len - offset >= 16u) {
+        __m128i counter = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i stream = AesNiEncryptVec(roundKeys, rounds, counter);
+        AesNiStore128(out + offset,
+                      _mm_xor_si128(AesNiLoad128(in + offset), stream));
+        offset += 16u;
+    }
+    if (offset < len) {
+        usize take = len - offset;
+        __m128i counter = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        __m128i stream = AesNiEncryptVec(roundKeys, rounds, counter);
+        u8 streamBytes[16];
+        AesNiStore128(streamBytes, stream);
+        for (usize i = 0; i < take; ++i) {
+            out[offset + i] = static_cast<u8>(in[offset + i] ^ streamBytes[i]);
+        }
+        CryptoSecureZero(streamBytes, sizeof(streamBytes));
+    }
+}
+
+FTL_CRYPTO_TARGET_AES_PCLMUL inline void AesGcmFinishTagHw(
+    const u8* roundKeys, u32 rounds, const AesGcmHashPowers* powers,
+    const u8 j0[16], __m128i state, usize aadLen, usize ctLen,
+    u8 tag[16]) noexcept {
+    u8 lengthBlock[16];
+    CryptoStoreBE64(lengthBlock, static_cast<u64>(aadLen) * 8u);
+    CryptoStoreBE64(lengthBlock + 8, static_cast<u64>(ctLen) * 8u);
+    __m128i lengthPoly = AesGcmToPoly(AesNiLoad128(lengthBlock));
+    state = AesGcmMul(_mm_xor_si128(state, lengthPoly), powers->h1);
+    u8 tagState[16];
+    AesNiStore128(tagState, AesGcmToPoly(state));
+    __m128i mask = AesNiEncryptVec(roundKeys, rounds, AesNiLoad128(j0));
+    u8 maskBytes[16];
+    AesNiStore128(maskBytes, mask);
+    for (usize i = 0; i < 16; ++i) {
+        tag[i] = static_cast<u8>(tagState[i] ^ maskBytes[i]);
+    }
+    CryptoSecureZero(lengthBlock, sizeof(lengthBlock));
+    CryptoSecureZero(tagState, sizeof(tagState));
+    CryptoSecureZero(maskBytes, sizeof(maskBytes));
+}
+
+FTL_CRYPTO_TARGET_AES_PCLMUL inline void AesGcmTagHwInternal(
+    const u8* roundKeys, u32 rounds, const AesGcmHashPowers* powers,
+    const u8 j0[16], const u8* aad, usize aadLen, const u8* ciphertext,
+    usize ctLen, u8 tag[16]) noexcept {
+    __m128i state = _mm_setzero_si128();
+    state = AesGcmGhashBytes(state, powers, aad, aadLen);
+    state = AesGcmGhashBytes(state, powers, ciphertext, ctLen);
+    AesGcmFinishTagHw(roundKeys, rounds, powers, j0, state, aadLen, ctLen,
+                      tag);
+}
+
+FTL_CRYPTO_TARGET_AES_PCLMUL inline void AesGcmSealCryptHw(
+    const u8* roundKeys, u32 rounds, const AesGcmHashPowers* powers,
+    const u8* j0, const u8* in, u8* out, usize len,
+    __m128i& state) noexcept {
+    u64 high = CryptoLoadBE64(j0);
+    u64 lowBase = CryptoLoadBE64(j0 + 8) & 0xFFFFFFFF00000000ull;
+    u32 ctr = static_cast<u32>(CryptoLoadBE32(j0 + 12) + 1u);
+    usize offset = 0;
+    while (len - offset >= 128u) {
+        __m128i c0 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c1 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c2 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c3 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c4 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c5 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c6 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i c7 = AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i key = AesNiLoad128(roundKeys);
+        __m128i b0 = _mm_xor_si128(c0, key);
+        __m128i b1 = _mm_xor_si128(c1, key);
+        __m128i b2 = _mm_xor_si128(c2, key);
+        __m128i b3 = _mm_xor_si128(c3, key);
+        __m128i b4 = _mm_xor_si128(c4, key);
+        __m128i b5 = _mm_xor_si128(c5, key);
+        __m128i b6 = _mm_xor_si128(c6, key);
+        __m128i b7 = _mm_xor_si128(c7, key);
+        for (u32 round = 1; round < rounds; ++round) {
+            key = AesNiLoad128(roundKeys + static_cast<usize>(round) * 16u);
+            b0 = _mm_aesenc_si128(b0, key);
+            b1 = _mm_aesenc_si128(b1, key);
+            b2 = _mm_aesenc_si128(b2, key);
+            b3 = _mm_aesenc_si128(b3, key);
+            b4 = _mm_aesenc_si128(b4, key);
+            b5 = _mm_aesenc_si128(b5, key);
+            b6 = _mm_aesenc_si128(b6, key);
+            b7 = _mm_aesenc_si128(b7, key);
+        }
+        key = AesNiLoad128(roundKeys + static_cast<usize>(rounds) * 16u);
+        b0 = _mm_aesenclast_si128(b0, key);
+        b1 = _mm_aesenclast_si128(b1, key);
+        b2 = _mm_aesenclast_si128(b2, key);
+        b3 = _mm_aesenclast_si128(b3, key);
+        b4 = _mm_aesenclast_si128(b4, key);
+        b5 = _mm_aesenclast_si128(b5, key);
+        b6 = _mm_aesenclast_si128(b6, key);
+        b7 = _mm_aesenclast_si128(b7, key);
+        AesNiStore128(out + offset,
+                      _mm_xor_si128(AesNiLoad128(in + offset), b0));
+        AesNiStore128(out + offset + 16u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 16u), b1));
+        AesNiStore128(out + offset + 32u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 32u), b2));
+        AesNiStore128(out + offset + 48u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 48u), b3));
+        AesNiStore128(out + offset + 64u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 64u), b4));
+        AesNiStore128(out + offset + 80u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 80u), b5));
+        AesNiStore128(out + offset + 96u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 96u), b6));
+        AesNiStore128(out + offset + 112u,
+                      _mm_xor_si128(AesNiLoad128(in + offset + 112u), b7));
+        state = AesGcmGhash8Bytes(state, powers, out + offset);
+        offset += 128u;
+    }
+    while (len - offset >= 16u) {
+        __m128i counter =
+            AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        ctr = static_cast<u32>(ctr + 1u);
+        __m128i stream = AesNiEncryptVec(roundKeys, rounds, counter);
+        __m128i cipher =
+            _mm_xor_si128(AesNiLoad128(in + offset), stream);
+        AesNiStore128(out + offset, cipher);
+        __m128i cipherPoly = AesGcmToPoly(cipher);
+        state = AesGcmMul(_mm_xor_si128(state, cipherPoly), powers->h1);
+        offset += 16u;
+    }
+    if (offset < len) {
+        usize take = len - offset;
+        __m128i counter =
+            AesNiMakeCounter(high, lowBase | static_cast<u64>(ctr));
+        __m128i stream = AesNiEncryptVec(roundKeys, rounds, counter);
+        u8 streamBytes[16];
+        AesNiStore128(streamBytes, stream);
+        for (usize i = 0; i < take; ++i) {
+            out[offset + i] = static_cast<u8>(in[offset + i] ^ streamBytes[i]);
+        }
+        u8 last[16];
+        CryptoZero(last, sizeof(last));
+        for (usize i = 0; i < take; ++i) {
+            last[i] = out[offset + i];
+        }
+        __m128i lastPoly = AesGcmToPoly(AesNiLoad128(last));
+        state = AesGcmMul(_mm_xor_si128(state, lastPoly), powers->h1);
+        CryptoSecureZero(streamBytes, sizeof(streamBytes));
+        CryptoSecureZero(last, sizeof(last));
+    }
+}
+
+FTL_CRYPTO_TARGET_AES_PCLMUL __attribute__((noinline)) inline bool AesGcmSealHw(
+    const u8* roundKeys, u32 rounds, const u8* nonce, usize nonceLen,
+    const u8* aad, usize aadLen, const u8* plaintext, usize plaintextLen,
+    u8* ciphertext, u8* tag) noexcept {
+    AesGcmHashPowers powers;
+    u8 j0[16];
+    if (!AesGcmSetupHw(roundKeys, rounds, nonce, nonceLen, &powers, j0)) {
+        CryptoSecureZero(j0, sizeof(j0));
+        return false;
+    }
+    __m128i state = AesGcmGhashBytes(_mm_setzero_si128(), &powers, aad, aadLen);
+    if (plaintextLen != 0) {
+        AesGcmSealCryptHw(roundKeys, rounds, &powers, j0, plaintext,
+                          ciphertext, plaintextLen, state);
+    }
+    AesGcmFinishTagHw(roundKeys, rounds, &powers, j0, state, aadLen,
+                      plaintextLen, tag);
+    CryptoSecureZero(j0, sizeof(j0));
+    return true;
+}
+
+FTL_CRYPTO_TARGET_AES_PCLMUL __attribute__((noinline)) inline bool AesGcmOpenHw(
+    const u8* roundKeys, u32 rounds, const u8* nonce, usize nonceLen,
+    const u8* aad, usize aadLen, const u8* ciphertext, usize ciphertextLen,
+    const u8* tag, u8* plaintext) noexcept {
+    AesGcmHashPowers powers;
+    u8 j0[16];
+    if (!AesGcmSetupHw(roundKeys, rounds, nonce, nonceLen, &powers, j0)) {
+        CryptoSecureZero(j0, sizeof(j0));
+        return false;
+    }
+    u8 expected[16];
+    AesGcmTagHwInternal(roundKeys, rounds, &powers, j0, aad, aadLen,
+                        ciphertext, ciphertextLen, expected);
+    bool valid = ConstantTimeEqual(expected, tag, 16);
+    CryptoSecureZero(expected, sizeof(expected));
+    if (!valid) {
+        CryptoSecureZero(j0, sizeof(j0));
+        return false;
+    }
+    if (ciphertextLen != 0) {
+        AesGcmCtrHw(roundKeys, rounds, j0, ciphertext, plaintext,
+                    ciphertextLen);
+    }
+    CryptoSecureZero(j0, sizeof(j0));
+    return true;
+}
+#endif
 
 inline bool AesGcmPrepare(const AesCore& core, const u8* nonce, usize nonceLen,
                           u8 h[16], u8 j0[16]) noexcept {
@@ -657,16 +1248,47 @@ inline bool AesGcmSealImpl(const AesCore& core, const u8* nonce, usize nonceLen,
     if (!AesGcmValidateLengths(aadLen, plaintextLen)) {
         return false;
     }
+#if FTL_CRYPTO_X86_SIMD
+    if (CryptoHasAesPclmul()) {
+        return AesGcmSealHw(core.RoundKeysData(), core.RoundCount(), nonce,
+                            nonceLen, aad, aadLen, plaintext, plaintextLen,
+                            ciphertext, tag);
+    }
+#endif
     u8 h[16];
     u8 j0[16];
+    u8 state[16];
+    u8 lengthBlock[16];
+    u8 mask[16];
+    CryptoZero(state, sizeof(state));
+    CryptoZero(lengthBlock, sizeof(lengthBlock));
+    CryptoZero(mask, sizeof(mask));
     bool ok = AesGcmPrepare(core, nonce, nonceLen, h, j0);
+    if (ok) {
+        AesGhashFeed(state, h, aad, aadLen);
+    }
     if (ok && plaintextLen != 0) {
         ok = AesGcmCrypt(core, j0, plaintext, ciphertext, plaintextLen);
     }
     if (ok) {
-        ok = AesGcmTag(core, h, j0, aad, aadLen, ciphertext, plaintextLen,
-                       tag);
+        AesGhashFeed(state, h, ciphertext, plaintextLen);
+        CryptoStoreBE64(lengthBlock, static_cast<u64>(aadLen) * 8u);
+        CryptoStoreBE64(lengthBlock + 8, static_cast<u64>(plaintextLen) * 8u);
+        for (usize i = 0; i < 16; ++i) {
+            state[i] = static_cast<u8>(state[i] ^ lengthBlock[i]);
+        }
+        AesGhashMul(state, h);
+        if (!core.EncryptBlock(j0, mask)) {
+            ok = false;
+        } else {
+            for (usize i = 0; i < 16; ++i) {
+                tag[i] = static_cast<u8>(state[i] ^ mask[i]);
+            }
+        }
     }
+    CryptoSecureZero(state, sizeof(state));
+    CryptoSecureZero(lengthBlock, sizeof(lengthBlock));
+    CryptoSecureZero(mask, sizeof(mask));
     CryptoSecureZero(h, sizeof(h));
     CryptoSecureZero(j0, sizeof(j0));
     return ok;
@@ -688,6 +1310,13 @@ inline bool AesGcmOpenImpl(const AesCore& core, const u8* nonce, usize nonceLen,
     if (!AesGcmValidateLengths(aadLen, ciphertextLen)) {
         return false;
     }
+#if FTL_CRYPTO_X86_SIMD
+    if (CryptoHasAesPclmul()) {
+        return AesGcmOpenHw(core.RoundKeysData(), core.RoundCount(), nonce,
+                            nonceLen, aad, aadLen, ciphertext, ciphertextLen,
+                            tag, plaintext);
+    }
+#endif
     u8 h[16];
     u8 j0[16];
     bool ok = AesGcmPrepare(core, nonce, nonceLen, h, j0);
@@ -845,7 +1474,3 @@ private:
 };
 
 } // namespace ftl::sf
-
-#if defined(SF_CRYPTO_HAVE_AESNI)
-#  undef SF_CRYPTO_HAVE_AESNI
-#endif

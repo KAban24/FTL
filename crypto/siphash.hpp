@@ -120,10 +120,10 @@ public:
         }
         u64 last = static_cast<u64>((totalLen_ & 0xFFu) << 56);
         if (bufLen_ != 0) {
-            for (usize i = 0; i < bufLen_; ++i) {
-                last = static_cast<u64>(
-                    last | (static_cast<u64>(buf_[i]) << (i * 8u)));
-            }
+            const unsigned bits = static_cast<unsigned>(bufLen_ * 8u);
+            const u64 mask = static_cast<u64>((1ull << bits) - 1ull);
+            last = static_cast<u64>(
+                last | (detail::CryptoLoadLE64(buf_) & mask));
         }
         ProcessBlock(last);
         v2_ = static_cast<u64>(v2_ ^ 0xFFull);
@@ -152,9 +152,7 @@ public:
         if (!hash.Update(message, messageLen)) {
             return false;
         }
-        bool ok = hash.Final(tag);
-        hash.Zeroize();
-        return ok;
+        return hash.Final(tag);
     }
 
 private:

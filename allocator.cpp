@@ -753,14 +753,13 @@ void* GrowLargeMapping(State& state, LargeHeader* header, Size newLive,
 
 Heap::Heap() noexcept {
     mem::Zero(&State_, sizeof(State_));
-    State_.LargeCacheEnabled = true;
 }
 
 Heap::Heap(const HeapConfig& config) noexcept {
     mem::Zero(&State_, sizeof(State_));
     State_.ArenaBytes = config.ArenaBytes;
     State_.LargeSlack = config.LargeSlackBytes;
-    State_.LargeCacheEnabled = config.LargeCache;
+    State_.LargeCacheDisabled = !config.LargeCache;
     State_.LargeCacheLimit = config.LargeCacheBytes;
 }
 
@@ -804,10 +803,10 @@ void Heap::EnsurePlatform() noexcept {
     }
     State_.ArenaBytes = arenaBytes;
 #if FTL_ALLOC_DEBUG
-    State_.LargeCacheEnabled = false;
+    State_.LargeCacheDisabled = true;
     State_.LargeCacheLimit = 0;
 #else
-    if (State_.LargeCacheEnabled) {
+    if (!State_.LargeCacheDisabled) {
         if (State_.LargeCacheLimit == 0) {
             State_.LargeCacheLimit = detail::DefaultLargeCacheBytes();
         }
@@ -991,7 +990,7 @@ void* Heap::AllocLarge(Size size, Size alignment) noexcept {
     }
     const Size maxTotal = overhead + size + tail;
 #if !FTL_ALLOC_DEBUG
-    if (State_.LargeCacheEnabled) {
+    if (!State_.LargeCacheDisabled) {
         detail::LargeHeader* cached =
             detail::TakeCachedLarge(State_, size, alignment, tail);
         if (cached != nullptr) {
@@ -1168,7 +1167,7 @@ void Heap::DeallocLarge(void* pointer) noexcept {
         reinterpret_cast<Byte*>(pointer) - sizeof(detail::LargeHeader));
     detail::UnlinkLarge(State_, header);
 #if !FTL_ALLOC_DEBUG
-    if (State_.LargeCacheEnabled && State_.LargeCacheLimit != 0 &&
+    if (!State_.LargeCacheDisabled && State_.LargeCacheLimit != 0 &&
         State_.CachedLargeCount < detail::kLargeCacheMaxEntries &&
         header->Reserved <= State_.LargeCacheLimit &&
         State_.CachedLargeBytes <=
@@ -2369,13 +2368,12 @@ namespace ftl {
 #if !defined(FTL_ALLOC_FREESTANDING)
 namespace detail {
 #if FTL_ALLOC_DEBUG
-void AbiDebugCheck() noexcept {
-}
+namespace alloc_abi_debug {
 #else
-void AbiReleaseCheck() noexcept {
-}
+namespace alloc_abi_release {
 #endif
-Heap gDefaultHeap(GlobalInit{});
+constinit DefaultHeapBox gDefaultHeapBox;
+}
 }
 #endif
 

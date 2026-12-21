@@ -33,6 +33,7 @@ cat >"$TU" <<'EOF'
 #include "cstr.hpp"
 #include "sys.hpp"
 #include "fmt.hpp"
+#include "core/concurrency.hpp"
 using namespace ftl;
 extern "C" int FtlCoreProbe() {
     Atomic<Uint32> value{1};
@@ -41,6 +42,12 @@ extern "C" int FtlCoreProbe() {
     fmt::TextBuilder builder(out, sizeof(out));
     builder.AppendDouble(1.5);
     return static_cast<int>(builder.Length() + value.Load());
+}
+extern "C" int FtlConcurrencyProbe(int* data, size_t count) {
+    int sum = 0;
+    mt::slice values(data, count);
+    values.for_each([&sum](int& value) noexcept { sum += value; });
+    return sum + static_cast<int>(mt::DefaultThreadPool().workers());
 }
 EOF
 
@@ -51,9 +58,15 @@ for CXX in g++ clang++; do
             -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow \
             -Wcast-align -Wdouble-promotion -Wformat=2 -Werror \
             -I"$ROOT" -c "$TU" -o "$OBJ"
-        UNDEFINED=$(nm -u "$OBJ" | awk '{print $2}' | grep -vE '^(ftl|_GLOBAL_OFFSET_TABLE_|__)' || true)
+        UNDEFINED=$(nm -u "$OBJ" | awk '{print $2}' | grep -vE '^(ftl|_ZN3ftl|_ZNK3ftl|_Z3ftl|_ZTHN3ftl|_GLOBAL_OFFSET_TABLE_|__)' || true)
         if [ -n "$UNDEFINED" ]; then
             echo "FAIL: freestanding core object ($CXX) references: $UNDEFINED" >&2
+            exit 1
+        fi
+        FORBIDDEN_UNDEF=$(nm -uC "$OBJ" | grep -E '__cxa_|__dso_handle|__gxx_personality|_Unwind' || true)
+        if [ -n "$FORBIDDEN_UNDEF" ]; then
+            echo "FAIL: freestanding core object ($CXX) has CRT runtime refs:" >&2
+            echo "$FORBIDDEN_UNDEF" >&2
             exit 1
         fi
     fi

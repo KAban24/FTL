@@ -12,6 +12,7 @@
 // modified or wiped.
 
 #include "blake2.hpp"
+#include "crypto_simd.hpp"
 
 namespace ftl::sf {
 
@@ -216,8 +217,8 @@ inline void Argon2P(u64 v[16]) noexcept {
     Argon2Gb(v[3], v[4], v[9], v[14]);
 }
 
-inline void Argon2FillBlock(const u8* prev, const u8* ref, u8* next,
-                            bool withXor) noexcept {
+inline void Argon2FillBlockScalar(const u8* prev, const u8* ref, u8* next,
+                                  bool withXor) noexcept {
     u64 r[128];
     u64 tmp[128];
     for (usize i = 0; i < kArgon2BlockWords; ++i) {
@@ -250,6 +251,155 @@ inline void Argon2FillBlock(const u8* prev, const u8* ref, u8* next,
     }
     CryptoSecureZero(r, sizeof(r));
     CryptoSecureZero(tmp, sizeof(tmp));
+}
+
+#if FTL_CRYPTO_X86_SIMD
+
+FTL_CRYPTO_TARGET_AVX2 inline __m256i Argon2Blamka256(__m256i x,
+                                                      __m256i y) noexcept {
+    const __m256i low = _mm256_mul_epu32(x, y);
+    return _mm256_add_epi64(_mm256_add_epi64(x, y),
+                            _mm256_slli_epi64(low, 1));
+}
+
+#define FTL_ARGON2_AVX2_ROR32(x)                                             \
+    _mm256_shuffle_epi32((x), _MM_SHUFFLE(2, 3, 0, 1))
+#define FTL_ARGON2_AVX2_ROR24(x) _mm256_shuffle_epi8((x), rot24)
+#define FTL_ARGON2_AVX2_ROR16(x) _mm256_shuffle_epi8((x), rot16)
+#define FTL_ARGON2_AVX2_ROR63(x)                                             \
+    _mm256_or_si256(_mm256_srli_epi64((x), 63), _mm256_slli_epi64((x), 1))
+
+// Four independent Gb columns in four 64-bit lanes.
+FTL_CRYPTO_TARGET_AVX2 inline void Argon2Gb256(
+    __m256i& a, __m256i& b, __m256i& c, __m256i& d,
+    __m256i rot24, __m256i rot16) noexcept {
+    a = Argon2Blamka256(a, b);
+    d = FTL_ARGON2_AVX2_ROR32(_mm256_xor_si256(d, a));
+    c = Argon2Blamka256(c, d);
+    b = FTL_ARGON2_AVX2_ROR24(_mm256_xor_si256(b, c));
+    a = Argon2Blamka256(a, b);
+    d = FTL_ARGON2_AVX2_ROR16(_mm256_xor_si256(d, a));
+    c = Argon2Blamka256(c, d);
+    b = FTL_ARGON2_AVX2_ROR63(_mm256_xor_si256(b, c));
+}
+
+FTL_CRYPTO_TARGET_AVX2 inline void Argon2P256Avx2(
+    __m256i& a, __m256i& b, __m256i& c, __m256i& d) noexcept {
+    const __m256i rot24 = _mm256_setr_epi8(
+        3, 4, 5, 6, 7, 0, 1, 2, 11, 12, 13, 14, 15, 8, 9, 10,
+        3, 4, 5, 6, 7, 0, 1, 2, 11, 12, 13, 14, 15, 8, 9, 10);
+    const __m256i rot16 = _mm256_setr_epi8(
+        2, 3, 4, 5, 6, 7, 0, 1, 10, 11, 12, 13, 14, 15, 8, 9,
+        2, 3, 4, 5, 6, 7, 0, 1, 10, 11, 12, 13, 14, 15, 8, 9);
+    Argon2Gb256(a, b, c, d, rot24, rot16);
+    b = _mm256_permute4x64_epi64(b, _MM_SHUFFLE(0, 3, 2, 1));
+    c = _mm256_permute4x64_epi64(c, _MM_SHUFFLE(1, 0, 3, 2));
+    d = _mm256_permute4x64_epi64(d, _MM_SHUFFLE(2, 1, 0, 3));
+    Argon2Gb256(a, b, c, d, rot24, rot16);
+    b = _mm256_permute4x64_epi64(b, _MM_SHUFFLE(2, 1, 0, 3));
+    c = _mm256_permute4x64_epi64(c, _MM_SHUFFLE(1, 0, 3, 2));
+    d = _mm256_permute4x64_epi64(d, _MM_SHUFFLE(0, 3, 2, 1));
+}
+
+#undef FTL_ARGON2_AVX2_ROR63
+#undef FTL_ARGON2_AVX2_ROR32
+#undef FTL_ARGON2_AVX2_ROR24
+#undef FTL_ARGON2_AVX2_ROR16
+
+FTL_CRYPTO_TARGET_AVX2 inline __m256i Argon2Join128(
+    __m128i low, __m128i high) noexcept {
+    return _mm256_inserti128_si256(_mm256_castsi128_si256(low), high, 1);
+}
+
+FTL_CRYPTO_TARGET_AVX2 __attribute__((noinline)) inline void
+Argon2FillBlockAvx2(const u8* prev, const u8* ref, u8* next,
+                    bool withXor) noexcept {
+    alignas(32) __m256i r[32];
+    alignas(32) __m256i tmp[32];
+    for (usize i = 0; i < 32; ++i) {
+        __m256i prevVec;
+        __m256i refVec;
+        __builtin_memcpy(&prevVec, prev + i * 32u, sizeof(prevVec));
+        __builtin_memcpy(&refVec, ref + i * 32u, sizeof(refVec));
+        const __m256i rv = _mm256_xor_si256(prevVec, refVec);
+        r[i] = rv;
+        if (withXor) {
+            __m256i nextVec;
+            __builtin_memcpy(&nextVec, next + i * 32u, sizeof(nextVec));
+            tmp[i] = _mm256_xor_si256(rv, nextVec);
+        } else {
+            tmp[i] = rv;
+        }
+    }
+    for (usize row = 0; row < 8; ++row) {
+        const usize base = row * 4u;
+        Argon2P256Avx2(r[base], r[base + 1], r[base + 2], r[base + 3]);
+    }
+    for (usize k = 0; k < 4; ++k) {
+        __m256i eA = Argon2Join128(
+            _mm256_castsi256_si128(r[0 * 4 + k]),
+            _mm256_castsi256_si128(r[1 * 4 + k]));
+        __m256i eB = Argon2Join128(
+            _mm256_castsi256_si128(r[2 * 4 + k]),
+            _mm256_castsi256_si128(r[3 * 4 + k]));
+        __m256i eC = Argon2Join128(
+            _mm256_castsi256_si128(r[4 * 4 + k]),
+            _mm256_castsi256_si128(r[5 * 4 + k]));
+        __m256i eD = Argon2Join128(
+            _mm256_castsi256_si128(r[6 * 4 + k]),
+            _mm256_castsi256_si128(r[7 * 4 + k]));
+        Argon2P256Avx2(eA, eB, eC, eD);
+
+        __m256i oA = Argon2Join128(
+            _mm256_extracti128_si256(r[0 * 4 + k], 1),
+            _mm256_extracti128_si256(r[1 * 4 + k], 1));
+        __m256i oB = Argon2Join128(
+            _mm256_extracti128_si256(r[2 * 4 + k], 1),
+            _mm256_extracti128_si256(r[3 * 4 + k], 1));
+        __m256i oC = Argon2Join128(
+            _mm256_extracti128_si256(r[4 * 4 + k], 1),
+            _mm256_extracti128_si256(r[5 * 4 + k], 1));
+        __m256i oD = Argon2Join128(
+            _mm256_extracti128_si256(r[6 * 4 + k], 1),
+            _mm256_extracti128_si256(r[7 * 4 + k], 1));
+        Argon2P256Avx2(oA, oB, oC, oD);
+
+        r[0 * 4 + k] = Argon2Join128(_mm256_castsi256_si128(eA),
+                                     _mm256_castsi256_si128(oA));
+        r[1 * 4 + k] = Argon2Join128(_mm256_extracti128_si256(eA, 1),
+                                     _mm256_extracti128_si256(oA, 1));
+        r[2 * 4 + k] = Argon2Join128(_mm256_castsi256_si128(eB),
+                                     _mm256_castsi256_si128(oB));
+        r[3 * 4 + k] = Argon2Join128(_mm256_extracti128_si256(eB, 1),
+                                     _mm256_extracti128_si256(oB, 1));
+        r[4 * 4 + k] = Argon2Join128(_mm256_castsi256_si128(eC),
+                                     _mm256_castsi256_si128(oC));
+        r[5 * 4 + k] = Argon2Join128(_mm256_extracti128_si256(eC, 1),
+                                     _mm256_extracti128_si256(oC, 1));
+        r[6 * 4 + k] = Argon2Join128(_mm256_castsi256_si128(eD),
+                                     _mm256_castsi256_si128(oD));
+        r[7 * 4 + k] = Argon2Join128(_mm256_extracti128_si256(eD, 1),
+                                     _mm256_extracti128_si256(oD, 1));
+    }
+    for (usize i = 0; i < 32; ++i) {
+        const __m256i out = _mm256_xor_si256(tmp[i], r[i]);
+        __builtin_memcpy(next + i * 32u, &out, sizeof(out));
+    }
+    CryptoSecureZero(r, sizeof(r));
+    CryptoSecureZero(tmp, sizeof(tmp));
+}
+
+#endif
+
+inline void Argon2FillBlock(const u8* prev, const u8* ref, u8* next,
+                            bool withXor) noexcept {
+#if FTL_CRYPTO_X86_SIMD
+    if (CryptoHasAvx2()) {
+        Argon2FillBlockAvx2(prev, ref, next, withXor);
+        return;
+    }
+#endif
+    Argon2FillBlockScalar(prev, ref, next, withXor);
 }
 
 inline void Argon2NextAddresses(u8 addressBlock[1024],

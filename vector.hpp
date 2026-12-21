@@ -10,9 +10,26 @@
 #include "mt.hpp"
 #include "types.hpp"
 
+#include "algorithms.hpp"
+#include "core/span.hpp"
 #include "placement.hpp"
 #include "traits.hpp"
 #include "utility.hpp"
+
+#ifndef FTL_SORT_BASIC_RAW_DEFINED
+#define FTL_SORT_BASIC_RAW_DEFINED
+namespace ftl::sort {
+template <typename T>
+inline void basic(T* data, usize count) noexcept {
+    ::ftl::Sort(data, count);
+}
+
+template <typename T>
+inline void basic(ftl::span<T> values) noexcept {
+    ::ftl::Sort(values.data(), values.size());
+}
+} // namespace ftl::sort
+#endif
 
 namespace ftl::sf {
 template <typename T>
@@ -579,6 +596,16 @@ public:
     }
 
     template <typename Fn>
+    decltype(auto) edit(Fn&& fn) noexcept {
+        return WithLock(ftl::Forward<Fn>(fn));
+    }
+
+    template <typename Fn>
+    decltype(auto) view(Fn&& fn) const noexcept {
+        return WithLock(ftl::Forward<Fn>(fn));
+    }
+
+    template <typename Fn>
     bool TryWithLock(Fn&& fn) noexcept {
         FTL_SF_DEBUG_BYPASS();
         if (!mutex_.try_lock()) {
@@ -638,3 +665,12 @@ using vector = Vector<T>;
 }
 
 } // namespace ftl::sf
+
+namespace ftl::sort {
+template <typename T>
+inline void basic(::ftl::sf::mt::Vector<T>& values) noexcept {
+    values.edit([](auto& raw) noexcept {
+        ::ftl::Sort(raw.data(), raw.size());
+    });
+}
+} // namespace ftl::sort

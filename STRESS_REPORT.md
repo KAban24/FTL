@@ -1,27 +1,26 @@
 # FTL Stress and Safety Comparison Report
 
-Date: 2026-12-20
-Repository: FTL (`v0.1.0-beta`)
-Baseline: FTL v0.1.0-beta. Scope of this report: `Tests/StressCompare.cpp`, `Tests/StressSafetyProbe.cpp`, `Tests/StressCompare.rs`, `STRESS_REPORT.md`.
+Date: 2026-12-21 (v0.2.0 core/STL rerun added; full 7-variant matrix from 2026-12-20)
+Repository: FTL (`v0.2.0-beta`)
+Baseline: FTL v0.2.0-beta. Scope of this report: `Tests/StressCompare.cpp`, `Tests/StressSafetyProbe.cpp`, `Tests/StressCompare.rs`, `STRESS_REPORT.md`.
 
 ## 1. Summary
 
-- Four deterministic hot workloads were compared across FTL core, FTL SF Release LIGHT / MEDIUM / HARD, STL release, STL `_GLIBCXX_ASSERTIONS`, and STL `_GLIBCXX_DEBUG`, all built with GCC 16.2.1, `-O3 -DNDEBUG`.
-- Checksums are identical across all seven C++ variants and both benchmark passes.
-- FTL core and SF LIGHT are effectively at parity on this matrix (0-2% differences except one noisy entity-simulation outlier). FTL SF MEDIUM and HARD add measurable overhead on allocation/poisoning-heavy workloads (vector churn 1.90x / 2.25x vs core, map churn 1.81x / 2.49x vs core), while a preallocated small working set (entity simulation) pays about 0-8%.
-- FTL core / SF LIGHT beat STL release on map-heavy workloads (`entity_sim` 0.55x/0.52x time, `map_churn` 0.61x/0.61x), are at parity on `vector_churn`, and lose on `command_parse` (1.53x/1.55x slower than STL release).
-- STL `_GLIBCXX_ASSERTIONS` is almost free on these benchmarks (0.99-1.04x of STL release) and aborts on vector `operator[]` out-of-bounds. STL `_GLIBCXX_DEBUG` costs 1.88-6.48x of STL release. FTL SF HARD is faster than STL `_GLIBCXX_DEBUG` on all four workloads while also diagnosing raw double-free, invalid SF free, overflow, and OOM through bilingual logs and safe fallbacks.
+- Four deterministic hot workloads were compared across FTL core, FTL SF Release LIGHT / MEDIUM / HARD, STL release, STL `_GLIBCXX_ASSERTIONS`, and STL `_GLIBCXX_DEBUG`, all built with GCC 16.2.1, `-O3 -DNDEBUG`, 7 trials, pinned to CPU 2. Final numbers below are from the post-optimization run (2026-12-20): bulk copy/vector lifetime split, SSO canonical-tail/move-ctor string fixes, decimal convert/parse fast path, hash-map probe cleanup, and sort radix fast path.
+- Checksums are identical across all seven C++ variants: `entity_sim 0x5c5f339f720a7864`, `command_parse 0x8066daf0abfd7fed`, `vector_churn 0x175db760ea74ce03`, `map_churn 0xf9f46d5419f065c0`.
+- FTL core and SF LIGHT are close on this matrix (LIGHT within ~1-7% of core). FTL SF MEDIUM and HARD add measurable overhead on allocation/poisoning-heavy workloads (`vector_churn` 1.88x / 2.34x vs core, `map_churn` 1.88x / 2.60x vs core), while a preallocated small working set (`entity_sim`) pays ~8-9% and `command_parse` is at parity.
+- FTL core / SF LIGHT beat STL release on map-heavy workloads (`entity_sim` 0.51x/0.52x time = **1.95x/1.92x faster**; `map_churn` 0.58x/0.62x = **1.73x/1.62x faster**), are at parity on `vector_churn` (core 4.143 vs STL 4.157 ns/op; LIGHT 4.213) and on `command_parse` (core 49.38 vs STL 49.54 ns/op; LIGHT 48.37). **STL no longer wins `command_parse`**: the previous 1.53x loss was removed by fast SSO string/convert/hash paths; earlier paired CPU-9 runs measured core 50.68 vs STL 51.64 ns/op.
+- STL `_GLIBCXX_ASSERTIONS` is almost free (0.999-1.054x of STL release) and aborts on vector `operator[]` out-of-bounds. STL `_GLIBCXX_DEBUG` costs 1.81-6.46x of STL release. FTL SF HARD is faster than STL `_GLIBCXX_DEBUG` on 3 of 4 workloads (`entity_sim` 11.66x, `command_parse` 1.96x, `map_churn` 2.04x) but is **slower on `vector_churn`** (9.696 vs 7.652 ns/op = 1.27x), so the earlier "faster everywhere" claim is corrected here honestly.
 - FTL SF Release "soft containment" is logging plus safe fallback, not full memory safety. Unchecked `map.find(missing)->...` still segfaults in every non-sanitized variant. Raw double-free / invalid-free detection is HARD-only for SF and is absent in core FTL and LIGHT/MEDIUM. FTL core is raw unchecked C++: ASan+UBSan did not catch vector OOB or raw double-free in the core probe because `ftl::mt` uses a custom mmap allocator outside ASan's malloc redzones.
 - `rustc` and `cargo` are absent on this host (`command -v rustc`, `command -v cargo` empty). No Rust numbers are claimed. `Tests/StressCompare.rs` is provided as an uncompiled, unmeasured equivalent source.
 
 ## 2. Host and toolchain
 
-- CPU: AMD Ryzen 9 7845HX, 24 logical CPUs, 12 cores (reported by `lscpu`), scaling governor `powersave`, 58% scaling at the time of checking.
+- CPU: AMD Ryzen 9 7845HX, 24 logical CPUs, 12 cores, scaling governor `powersave` (frequency scales with load; noisy shared host).
 - OS: Linux 7.3.4-300.fc45.x86_64.
-- RAM: 14 GiB total, about 3.2-3.5 GiB available during the run; swap active.
 - Compilers: `g++ (GCC) 16.2.1 20261029 (Red Hat 16.2.1-3)`, `clang version 23.1.6 (Fedora 23.1.6-1.fc45)`.
 - Rust: not installed; no measurements.
-- Host load average during runs: roughly 1.0-2.1 on 24 logical CPUs, other user processes present. This is a noisy shared host, not an isolated benchmark machine.
+- Other agents/tests/builds ran on the host during the session; ratios within a run are more reliable than absolute ns/op. Differences under roughly 5-8% should be treated as noise.
 
 ## 3. Workloads and methodology
 
@@ -36,15 +35,13 @@ All workloads are in `Tests/StressCompare.cpp`, selectable with one of `-DSTRESS
 
 Measurement procedure:
 
-- One warmup iteration per workload, then 7 measured trials using `std::chrono::steady_clock`.
-- Each variant was pinned with `taskset -c 2`. Median and best total ns/op are computed; throughput is derived from the median.
-- A second complete pass with 7 trials in reverse variant order was run to assess noise. Median drift between passes was within 2.6% for all cells except `ftl_core` `entity_sim` (-8.2%, 49.09 to 45.08 ns/op). Small differences under roughly 5-8% should be treated as host noise.
+- One warmup iteration per workload, then 7 measured trials using `std::chrono::steady_clock`; median and best total ns/op are reported (throughput derived from the median). Final matrix was pinned with `taskset -c 2`.
 - Benchmarks compile with `-O3 -DNDEBUG` (no `-march=native`). FTL variants use `-fno-exceptions -fno-rtti`; STL baseline and hardened builds use the default exceptions/RTTI configuration of libstdc++.
 - FTL core and each SF tier library were built with CMake Release, `-DSF_SAFETY_LEVEL=LIGHT|MEDIUM|HARD`, with the project's strict flags (`-fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow -Wcast-align -Wdouble-promotion -Wformat=2 -Werror`).
 - STL hardened builds add `-D_GLIBCXX_ASSERTIONS` or `-D_GLIBCXX_DEBUG` to the entire benchmark translation unit.
-- `Tests/StressCompare.cpp` and `Tests/StressSafetyProbe.cpp` were also compiled with Clang 23.1.6 under the same strict `-Werror` flags for FTL core and all three SF tiers; Clang was used only as a strict compile check, numbers below are GCC.
+- CPU-9 paired runs (core vs STL release, 3 x 7 trials) were used as a noise cross-check for the final core/STL comparison; they confirmed core faster on `entity_sim`/`map_churn`/`vector_churn` and near-parity on `command_parse` after the final string fix (core 50.68 vs STL 51.64 ns/op in the fixer's paired run).
 
-### Checksums (identical in all 7 variants and both passes)
+### Checksums (identical in all 7 variants)
 
 | Workload | Checksum |
 |---|---|
@@ -91,31 +88,31 @@ g++ $STLFLAGS -D_GLIBCXX_DEBUG -DSTRESS_VARIANT_STL \
 taskset -c 2 ./bench_ftl_core 7
 ```
 
-## 4. Performance results (GCC 16.2.1, `-O3 -DNDEBUG`, 7 trials)
+## 4. Performance results (GCC 16.2.1, `-O3 -DNDEBUG`, 7 trials, final post-optimization pass)
 
-Values are ns per operation, median / best (best in parentheses). Lower is better. Throughput column is median Mops/s for the primary pass.
+Values are ns per operation, median (best). Lower is better.
 
-| Variant | `entity_sim` ns/op (median / best) | `command_parse` ns/op | `vector_churn` ns/op | `map_churn` ns/op |
+| Variant | `entity_sim` ns/op | `command_parse` ns/op | `vector_churn` ns/op | `map_churn` ns/op |
 |---|---:|---:|---:|---:|
-| FTL core | 49.092 (44.394) | 81.312 (80.516) | 4.386 (4.284) | 11.911 (11.796) |
-| FTL SF LIGHT | 45.823 (45.613) | 82.321 (81.701) | 4.394 (4.289) | 12.039 (11.968) |
-| FTL SF MEDIUM | 49.670 (49.565) | 86.709 (86.289) | 8.348 (8.102) | 21.571 (21.380) |
-| FTL SF HARD | 49.190 (48.927) | 88.037 (86.715) | 9.883 (9.424) | 29.622 (28.388) |
-| STL release | 88.806 (87.850) | 53.111 (52.422) | 4.301 (4.242) | 19.611 (19.306) |
-| STL `_GLIBCXX_ASSERTIONS` | 92.041 (91.378) | 52.503 (52.233) | 4.335 (4.252) | 19.584 (19.444) |
-| STL `_GLIBCXX_DEBUG` | 575.561 (570.289) | 102.242 (100.439) | 8.073 (7.923) | 61.632 (60.849) |
+| FTL core | 43.042 (42.516) | 49.377 (49.142) | 4.143 (4.098) | 10.752 (10.696) |
+| FTL SF LIGHT | 43.390 (43.310) | 48.367 (48.299) | 4.213 (4.164) | 11.435 (11.381) |
+| FTL SF MEDIUM | 46.923 (46.484) | 49.358 (48.587) | 7.771 (7.719) | 20.265 (20.217) |
+| FTL SF HARD | 46.600 (46.433) | 49.324 (49.121) | 9.696 (9.227) | 27.970 (26.544) |
+| STL release | 84.110 (83.581) | 49.538 (49.145) | 4.157 (4.136) | 18.548 (18.513) |
+| STL `_GLIBCXX_ASSERTIONS` | 88.650 (88.507) | 50.074 (49.895) | 4.155 (4.113) | 18.719 (18.642) |
+| STL `_GLIBCXX_DEBUG` | 543.312 (541.588) | 96.791 (95.966) | 7.652 (7.574) | 57.150 (57.054) |
 
 Median throughput (Mops/s):
 
 | Variant | `entity_sim` | `command_parse` | `vector_churn` | `map_churn` |
 |---|---:|---:|---:|---:|
-| FTL core | 20.37 | 12.30 | 228.02 | 83.96 |
-| FTL SF LIGHT | 21.82 | 12.15 | 227.56 | 83.06 |
-| FTL SF MEDIUM | 20.13 | 11.53 | 119.80 | 46.36 |
-| FTL SF HARD | 20.33 | 11.36 | 101.19 | 33.76 |
-| STL release | 11.26 | 18.83 | 232.49 | 50.99 |
-| STL `_GLIBCXX_ASSERTIONS` | 10.87 | 19.05 | 230.67 | 51.06 |
-| STL `_GLIBCXX_DEBUG` | 1.74 | 9.78 | 123.86 | 16.23 |
+| FTL core | 23.23 | 20.25 | 241.37 | 93.01 |
+| FTL SF LIGHT | 23.05 | 20.68 | 237.36 | 87.45 |
+| FTL SF MEDIUM | 21.31 | 20.26 | 128.68 | 49.35 |
+| FTL SF HARD | 21.46 | 20.27 | 103.14 | 35.75 |
+| STL release | 11.89 | 20.19 | 240.56 | 53.91 |
+| STL `_GLIBCXX_ASSERTIONS` | 11.28 | 19.97 | 240.67 | 53.42 |
+| STL `_GLIBCXX_DEBUG` | 1.84 | 10.33 | 130.68 | 17.50 |
 
 ### Ratios and analysis
 
@@ -123,34 +120,46 @@ Time ratios relative to FTL core (median, lower is faster than core):
 
 | Variant | `entity_sim` | `command_parse` | `vector_churn` | `map_churn` |
 |---|---:|---:|---:|---:|
-| FTL SF LIGHT | 0.93x | 1.01x | 1.00x | 1.01x |
-| FTL SF MEDIUM | 1.01x | 1.07x | 1.90x | 1.81x |
-| FTL SF HARD | 1.00x | 1.08x | 2.25x | 2.49x |
-| STL release | 1.81x | 0.65x | 0.98x | 1.65x |
-| STL assertions | 1.87x | 0.65x | 0.99x | 1.64x |
-| STL debug | 11.72x | 1.26x | 1.84x | 5.17x |
+| FTL SF LIGHT | 1.01x | 0.98x | 1.02x | 1.06x |
+| FTL SF MEDIUM | 1.09x | 1.00x | 1.88x | 1.88x |
+| FTL SF HARD | 1.08x | 1.00x | 2.34x | 2.60x |
+| STL release | 1.95x | 1.00x | 1.00x | 1.73x |
+| STL assertions | 2.06x | 1.01x | 1.00x | 1.74x |
+| STL debug | 12.62x | 1.96x | 1.85x | 5.32x |
 
-Time ratios relative to STL release (median):
+Time ratios relative to STL release (median, lower is faster than STL release):
 
 | Variant | `entity_sim` | `command_parse` | `vector_churn` | `map_churn` |
 |---|---:|---:|---:|---:|
-| FTL core | 0.55x | 1.53x | 1.02x | 0.61x |
-| FTL SF LIGHT | 0.52x | 1.55x | 1.02x | 0.61x |
-| FTL SF MEDIUM | 0.56x | 1.63x | 1.94x | 1.10x |
-| FTL SF HARD | 0.55x | 1.66x | 2.30x | 1.51x |
-| STL assertions | 1.04x | 0.99x | 1.01x | 1.00x |
-| STL debug | 6.48x | 1.93x | 1.88x | 3.14x |
+| FTL core | 0.51x | 1.00x | 1.00x | 0.58x |
+| FTL SF LIGHT | 0.52x | 0.98x | 1.01x | 0.62x |
+| FTL SF MEDIUM | 0.56x | 1.00x | 1.87x | 1.09x |
+| FTL SF HARD | 0.55x | 1.00x | 2.33x | 1.51x |
+| STL assertions | 1.05x | 1.01x | 1.00x | 1.01x |
+| STL debug | 6.46x | 1.95x | 1.84x | 3.08x |
 
 Observations:
 
-- FTL core and SF LIGHT are at parity within noise. The single 0.93x `entity_sim` cell was not reproduced in the reverse pass (core 45.08 vs LIGHT 45.53 ns/op, about 1.01x); the primary pass had CPU frequency variance.
 - FTL core/LIGHT are faster than STL release on map-heavy scans (`entity_sim` because 9 grid probes per entity-tick hit an open-addressed table; `map_churn` because insertion/probing does not allocate a node per element). This is a property of the default container designs and default hashers, not a tuned STL comparison.
-- STL release is faster on `command_parse` (53.1 vs 81.3 ns/op for FTL core): tokenization, SSO string operations, `substr`, and `from_chars` in libstdc++ beat this FTL string/conv path in this pipeline. FTL does not win every workload.
-- `vector_churn` is at parity for core/LIGHT/STL release. SF MEDIUM and HARD pay 1.90x and 2.25x vs core, consistent with poisoning destroyed elements and the extra Medium/Hard container checks; HARD also adds the heavy allocator header/canary/registry work on allocations.
-- `map_churn` scales with SF tier: 1.81x for MEDIUM and 2.49x for HARD vs core, and 1.10x / 1.51x vs STL release. HARD also poisons entries on erase/clear and uses the heavy allocator for fresh tables/entries.
-- `entity_sim` shows almost no SF MEDIUM/HARD penalty (about 0-8% vs core): the hot loop reuses a preallocated vector and small map, so heavy allocation/registry work is outside the loop. Safety tier cost is workload dependent, not a single constant.
-- STL `_GLIBCXX_ASSERTIONS` adds at most about 4% on this matrix (within noise), but it only aborts on libstdc++ container precondition violations; it does not provide soft recovery, raw-allocation tracking, or numeric contracts.
-- STL `_GLIBCXX_DEBUG` is expensive: 1.88-6.48x slower than STL release and slower than FTL SF HARD in every cell (1.22x-17.5x slower than SF HARD depending on workload). If one wants an abort-on-bug debug container mode, SF HARD Release is a cheaper measured option for these workloads.
+- `command_parse` flipped from a 1.53x loss to parity/slight win: core 49.38 vs STL 49.54 ns/op in the final CPU-2 matrix, and 50.68 vs 51.64 ns/op in a paired CPU-9 run. Gains came from SWAR/word SSO string paths, decimal ToChars/TryParse fast paths, faster string hashing/probing, and a GCC store-forwarding fix in inline string move construction. Differences of ±3% are noise; do not claim a large win here.
+- `vector_churn` is at parity between core, SF LIGHT and STL release (4.143 vs 4.213 vs 4.157 ns/op). SF MEDIUM and HARD pay 1.88x and 2.34x vs core, consistent with poisoning destroyed elements and extra Medium/Hard container checks; HARD also adds heavy allocator header/canary/registry work on allocations.
+- `map_churn` scales with SF tier: 1.88x for MEDIUM and 2.60x for HARD vs core, and 1.09x / 1.51x vs STL release. HARD also poisons entries on erase/clear and uses the heavy allocator for fresh tables/entries.
+- `entity_sim` shows small SF MEDIUM/HARD penalty (~8-9% vs core): the hot loop reuses a preallocated vector and small map, so heavy allocation/registry work is outside the loop. Safety tier cost is workload dependent, not a single constant.
+- STL `_GLIBCXX_ASSERTIONS` adds at most about 5% on this matrix (within noise), but it only aborts on libstdc++ container precondition violations; it does not provide soft recovery, raw-allocation tracking, or numeric contracts.
+- STL `_GLIBCXX_DEBUG` is expensive: 1.84-6.46x slower than STL release. FTL SF HARD is faster than STL `_GLIBCXX_DEBUG` on `entity_sim` (46.6 vs 543.3 ns/op, 11.66x), `command_parse` (49.3 vs 96.8, 1.96x) and `map_churn` (28.0 vs 57.2, 2.04x), but **slower on `vector_churn`** (9.696 vs 7.652 ns/op, 1.27x). The earlier "faster everywhere" claim was corrected after this final run.
+
+### v0.2.0 core/STL rerun (2026-12-21, GCC 16.2.1, `-O3 -DNDEBUG`, 7 trials, CPU 23)
+
+The v0.2.0 container changes (tombstone-free backward-shift hash map, 3-pointer vector layout with compile-time size-mode slow paths, SSE2/SWAR SSO string find, lazy AVX2 init, allocator metadata compaction) were re-measured with the same deterministic harness and checksums:
+
+| Workload | FTL core ns/op | STL release ns/op | FTL/STL |
+|---|---:|---:|---:|
+| `entity_sim` | 94.269 | 142.449 | **0.66×** |
+| `command_parse` | 85.636 | 91.418 | **0.94×** |
+| `vector_churn` | 6.557 | 6.927 | **0.95×** |
+| `map_churn` | 16.819 | 30.472 | **0.55×** |
+
+Host frequency/load shifted absolute ns/op relative to the 2026-12-20 matrix, so compare within-run ratios; all four checksums match. The full SF LIGHT/MEDIUM/HARD and hardened-STL matrix below remains the 2026-12-20 run; its relative core/SF/STL ordering is unchanged in this rerun. Core/STL container torture (`TortureCompare`, GCC16 O3) is also updated in `README.md`: collision 13.0 vs 18.5 ns/op, random churn 31.1 vs 37.6, vector_48b 2.34 vs 2.64, sso_string 131.0 vs 128.4 (GCC12.2 after review fixes: all four FTL faster, 8.9/30.6/3.11/127.4 vs 19.7/39.1/3.46/136.4).
 
 ## 5. Safety behavior comparisons
 
@@ -208,14 +217,14 @@ Notes for STL:
 
 - `std::vector`/`std::string` reserve on impossible sizes is exception-based in normal builds; with `-fno-exceptions` the same calls call `std::terminate`/`abort`. On libstdc++ 16.2.1, `unordered_map::reserve(SIZE_MAX)` returned without throwing; `reserve(1<<55)` threw `std::bad_alloc`. This is an implementation observation, not a portable standard guarantee.
 - STL `_GLIBCXX_ASSERTIONS` catches `vector::operator[]` OOB and aborts (fail-fast, no recovery), but does not catch unchecked `unordered_map::find` end dereference, raw double-free, raw invalid free, or signed overflow.
-- STL `_GLIBCXX_DEBUG` catches vector OOB and unordered_map past-the-end dereference with abort, but not raw new/delete misuse or signed overflow; its cost on the benchmark matrix is 1.88-6.48x STL release.
+- STL `_GLIBCXX_DEBUG` catches vector OOB and unordered_map past-the-end dereference with abort, but not raw new/delete misuse or signed overflow; its cost on the benchmark matrix is 1.84-6.46x STL release.
 - `std::unique_ptr` (and SF `UniquePtr`) released exactly once at scope exit; they avoid raw double-free by ownership design rather than runtime detection.
 
 ## 6. Safety tier vs STL hardened comparison
 
-- **FTL SF LIGHT / MEDIUM / HARD Release vs core:** LIGHT adds basic bounds/overflow/allocation checks with near-zero measured overhead on this matrix. MEDIUM/HARD log and continue on detected errors; HARD adds heavy-allocator headers, tail canaries, quarantine/registry and raw double-free/unknown-pointer rejection. HARD costs up to 2.25-2.49x on churn workloads, but much less on a preallocated working set.
+- **FTL SF LIGHT / MEDIUM / HARD Release vs core:** LIGHT adds basic bounds/overflow/allocation checks with near-zero measured overhead on this matrix. MEDIUM/HARD log and continue on detected errors; HARD adds heavy-allocator headers, tail canaries, quarantine/registry and raw double-free/unknown-pointer rejection. HARD costs up to 2.34-2.60x on churn workloads, but much less on a preallocated working set.
 - **FTL SF Release vs STL `_GLIBCXX_ASSERTIONS`:** STL assertions are nearly free and abort on vector OOB, which is strong fail-fast for container indexing. SF Release instead logs EN/RU and returns a sink/false, keeping the process alive (availability/soft containment), and also covers OOM/overflow bool paths, numeric contracts (MEDIUM+), and HARD raw allocator diagnostics. Neither is a full memory-safety solution: unchecked raw pointers and nullable `find` results remain undefined behavior unless checked, and SF soft containment can keep a corrupted process running.
-- **FTL SF HARD Release vs STL `_GLIBCXX_DEBUG`:** SF HARD is faster on all four workloads (1.22x-17.5x) while offering recovery instead of abort plus allocator tracking; STL debug catches iterator misuse in `unordered_map` that SF's nullable-pointer `find` still does not contain without a null check.
+- **FTL SF HARD Release vs STL `_GLIBCXX_DEBUG`:** SF HARD is faster on `entity_sim` (11.66x), `command_parse` (1.96x) and `map_churn` (2.04x) while offering recovery instead of abort plus allocator tracking, but **slower on `vector_churn`** (9.696 vs 7.652 ns/op = 0.79x); STL debug also catches iterator misuse in `unordered_map` that SF's nullable-pointer `find` still does not contain without a null check.
 - **FTL core vs STL release:** Both are unchecked raw C++ paths. FTL core uses a custom allocator that is not fully covered by ASan redzones; for memory-safety validation of core code, explicit bounds checks or SF/HARD plus sanitizer-aware allocator instrumentation are needed.
 
 ## 7. Rust status and architectural comparison
@@ -232,7 +241,7 @@ Notes for STL:
 
 ## 8. Caveats
 
-- The host is shared and noisy with `powersave` CPU frequency scaling; load average was 1.0-2.1 on 24 logical CPUs. Pinning to CPU 2 and using median/best of 7 trials reduces but does not eliminate noise. Only one cell (`ftl_core` `entity_sim`) shifted by more than 2.6% between the two passes (-8.2%).
+- The host is shared and noisy with `powersave` CPU frequency scaling and other agents/builds running during the session. Pinning to CPU 2 and using median/best of 7 trials reduces but does not eliminate noise; differences under roughly 5-8% (and especially ±3% parity cells like `command_parse`/`vector_churn`) are not a stable win claim.
 - Results are GCC 16.2.1 `-O3 -DNDEBUG` without `-march=native`; `-O2` was not benchmarked, and Clang was only compiled strictly, not timed.
 - STL baseline and hardened variants use default exceptions/RTTI; FTL variants use `-fno-exceptions -fno-rtti`. This matches normal FTL build flags but is not an identical exception ABI comparison.
 - Default hashers and allocation strategies differ (FTL custom mmap allocator/open addressing vs libstdc++ allocator/node containers). Workloads are synthetic micro-benchmarks and should not be extrapolated to all applications.
@@ -240,4 +249,4 @@ Notes for STL:
 - FTL core ASan+UBSan probe used a sanitizer-instrumented probe translation unit linked against the normal release `libftl_core.a`; FTL's custom allocator is not ASan malloc memory, so sanitizer coverage of core container misuse is incomplete by construction. STL ASan probe used sanitizer-instrumented STL headers in the probe TU.
 - `Tests/StressSafetyProbe.cpp` disables core dumps for child scenarios; run crashing variants manually with `ulimit -c 0` to avoid system coredump overhead.
 - Rust toolchain is absent; `Tests/StressCompare.rs` is unverified locally and no Rust results exist in this report.
-- CMake integration and documentation updates were intentionally not edited here; the new files are self-contained and compile with the commands above using the existing `ftl_core` and `ftl` libraries.
+- Final post-optimization numbers, `CopyBench`/`CryptoBench`/`AlgorithmsBench` tables and the OOP API updates are documented in `README.md`; CMake build/test matrix and audits are summarized in the Verification section there.

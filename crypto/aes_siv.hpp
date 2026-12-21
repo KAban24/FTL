@@ -18,7 +18,21 @@ struct AesSivAd {
 
 namespace detail {
 
-// Software AES block for 128/192/256-bit keys (RFC 5297 allows all three).
+#if FTL_CRYPTO_X86_SIMD
+FTL_CRYPTO_TARGET_AESNI __attribute__((noinline)) inline void AesSivCmacAbsorbHw(
+    const u8* roundKeys, u32 rounds, const u8* blocks, usize blockCount,
+    u8 state[16]) noexcept {
+    __m128i current = AesNiLoad128(state);
+    for (usize i = 0; i < blockCount; ++i) {
+        __m128i block = AesNiLoad128(blocks + i * 16u);
+        current = AesNiEncryptVec(roundKeys, rounds,
+                                  _mm_xor_si128(current, block));
+    }
+    AesNiStore128(state, current);
+}
+#endif
+
+// AES block for 128/192/256-bit keys (RFC 5297 allows all three).
 class AesSivAes {
 public:
     AesSivAes() noexcept : roundKeys_{}, rounds_(0), initialized_(false) {}
@@ -37,11 +51,49 @@ public:
 
     bool IsInitialized() const noexcept { return initialized_; }
 
+    const u8* RoundKeysData() const noexcept { return roundKeys_; }
+    u32 RoundCount() const noexcept { return rounds_; }
+
     bool EncryptBlock(const u8* in, u8* out) const noexcept {
         if (!initialized_ || in == nullptr || out == nullptr) {
             return false;
         }
+#if FTL_CRYPTO_X86_SIMD
+        if (CryptoHasAesNi()) {
+            AesNiEncryptBlock(roundKeys_, rounds_, in, out);
+            return true;
+        }
+#endif
         AesEncryptBlockSw(roundKeys_, rounds_, in, out);
+        return true;
+    }
+
+    // Absorbs full 16-byte blocks into a CBC chain: state = AES(state ^ block).
+    bool CmacAbsorb(const u8* blocks, usize blockCount,
+                    u8 state[16]) const noexcept {
+        if (!initialized_ || state == nullptr ||
+            (blockCount != 0 && blocks == nullptr)) {
+            return false;
+        }
+        if (blockCount == 0) {
+            return true;
+        }
+#if FTL_CRYPTO_X86_SIMD
+        if (CryptoHasAesNi()) {
+            AesSivCmacAbsorbHw(roundKeys_, rounds_, blocks, blockCount, state);
+            return true;
+        }
+#endif
+        for (usize i = 0; i < blockCount; ++i) {
+            const u8* block = blocks + i * 16u;
+            for (usize j = 0; j < 16; ++j) {
+                state[j] = static_cast<u8>(state[j] ^ block[j]);
+            }
+            u8 encrypted[16];
+            AesEncryptBlockSw(roundKeys_, rounds_, state, encrypted);
+            CryptoCopy(state, encrypted, 16);
+            CryptoSecureZero(encrypted, sizeof(encrypted));
+        }
         return true;
     }
 
@@ -97,19 +149,10 @@ inline bool AesSivCmac(const AesSivAes& aes, const AesSivCmacKeys& keys,
     }
     u8 state[16];
     CryptoZero(state, sizeof(state));
-    for (usize blockIndex = 0; blockIndex + 1 < blocks; ++blockIndex) {
-        const u8* block = message + blockIndex * 16u;
-        for (usize i = 0; i < 16; ++i) {
-            state[i] = static_cast<u8>(state[i] ^ block[i]);
-        }
-        u8 encrypted[16];
-        if (!aes.EncryptBlock(state, encrypted)) {
-            CryptoSecureZero(state, sizeof(state));
-            CryptoSecureZero(encrypted, sizeof(encrypted));
-            return false;
-        }
-        CryptoCopy(state, encrypted, 16);
-        CryptoSecureZero(encrypted, sizeof(encrypted));
+    usize preBlocks = blocks - 1u;
+    if (preBlocks != 0 && !aes.CmacAbsorb(message, preBlocks, state)) {
+        CryptoSecureZero(state, sizeof(state));
+        return false;
     }
     u8 last[16];
     usize lastOffset = (blocks - 1) * 16u;
@@ -155,7 +198,16 @@ inline bool AesSivCmacXorend(const AesSivAes& aes,
     usize blocks = lastLen / 16u + ((lastLen % 16u) != 0 ? 1u : 0u);
     u8 state[16];
     CryptoZero(state, sizeof(state));
-    for (usize blockIndex = 0; blockIndex < blocks; ++blockIndex) {
+    usize startBlock = 0;
+    if (lastLen >= 16u) {
+        startBlock = (lastLen - 16u) / 16u;
+        if (startBlock != 0 &&
+            !aes.CmacAbsorb(lastData, startBlock, state)) {
+            CryptoSecureZero(state, sizeof(state));
+            return false;
+        }
+    }
+    for (usize blockIndex = startBlock; blockIndex < blocks; ++blockIndex) {
         u8 block[16];
         CryptoZero(block, sizeof(block));
         usize offset = blockIndex * 16u;

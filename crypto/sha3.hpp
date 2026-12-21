@@ -42,42 +42,102 @@ inline u64 KeccakRotl64(u64 value, unsigned shift) noexcept {
     return static_cast<u64>((value << shift) | (value >> (64u - shift)));
 }
 
+// Scalar round temporaries live in locals and compiler-managed spills and are
+// not explicitly scrubbed; the sponge state is wiped by Zeroize/destructor.
 inline void KeccakF1600(u64 state[25]) noexcept {
+    u64 b[25];
+    u64 c[5];
     for (usize round = 0; round < 24; ++round) {
-        u64 c[5];
-        for (usize x = 0; x < 5; ++x) {
-            c[x] = static_cast<u64>(state[x] ^ state[x + 5] ^
-                                    state[x + 10] ^ state[x + 15] ^
-                                    state[x + 20]);
-        }
-        for (usize x = 0; x < 5; ++x) {
-            u64 d = static_cast<u64>(c[(x + 4) % 5] ^
-                                     KeccakRotl64(c[(x + 1) % 5], 1));
-            for (usize y = 0; y < 5; ++y) {
-                state[x + 5 * y] = static_cast<u64>(state[x + 5 * y] ^ d);
-            }
-        }
-        u64 b[25];
-        for (usize y = 0; y < 5; ++y) {
-            for (usize x = 0; x < 5; ++x) {
-                usize index = x + 5 * y;
-                u64 rotated = KeccakRotl64(state[index], kKeccakRho[index]);
-                usize newX = y;
-                usize newY = (2 * x + 3 * y) % 5;
-                b[newX + 5 * newY] = rotated;
-            }
-        }
-        for (usize y = 0; y < 5; ++y) {
-            for (usize x = 0; x < 5; ++x) {
-                usize index = x + 5 * y;
-                u64 left = b[(x + 1) % 5 + 5 * y];
-                u64 right = b[(x + 2) % 5 + 5 * y];
-                state[index] = static_cast<u64>(b[index] ^ ((~left) & right));
-            }
-        }
+        c[0] = static_cast<u64>(state[0] ^ state[5] ^ state[10] ^
+                                state[15] ^ state[20]);
+        c[1] = static_cast<u64>(state[1] ^ state[6] ^ state[11] ^
+                                state[16] ^ state[21]);
+        c[2] = static_cast<u64>(state[2] ^ state[7] ^ state[12] ^
+                                state[17] ^ state[22]);
+        c[3] = static_cast<u64>(state[3] ^ state[8] ^ state[13] ^
+                                state[18] ^ state[23]);
+        c[4] = static_cast<u64>(state[4] ^ state[9] ^ state[14] ^
+                                state[19] ^ state[24]);
+        const u64 d0 = static_cast<u64>(c[4] ^ KeccakRotl64(c[1], 1));
+        const u64 d1 = static_cast<u64>(c[0] ^ KeccakRotl64(c[2], 1));
+        const u64 d2 = static_cast<u64>(c[1] ^ KeccakRotl64(c[3], 1));
+        const u64 d3 = static_cast<u64>(c[2] ^ KeccakRotl64(c[4], 1));
+        const u64 d4 = static_cast<u64>(c[3] ^ KeccakRotl64(c[0], 1));
+
+        b[0] = static_cast<u64>(state[0] ^ d0);
+        b[10] = KeccakRotl64(static_cast<u64>(state[1] ^ d1), 1);
+        b[20] = KeccakRotl64(static_cast<u64>(state[2] ^ d2), 62);
+        b[5] = KeccakRotl64(static_cast<u64>(state[3] ^ d3), 28);
+        b[15] = KeccakRotl64(static_cast<u64>(state[4] ^ d4), 27);
+        b[16] = KeccakRotl64(static_cast<u64>(state[5] ^ d0), 36);
+        b[1] = KeccakRotl64(static_cast<u64>(state[6] ^ d1), 44);
+        b[11] = KeccakRotl64(static_cast<u64>(state[7] ^ d2), 6);
+        b[21] = KeccakRotl64(static_cast<u64>(state[8] ^ d3), 55);
+        b[6] = KeccakRotl64(static_cast<u64>(state[9] ^ d4), 20);
+        b[7] = KeccakRotl64(static_cast<u64>(state[10] ^ d0), 3);
+        b[17] = KeccakRotl64(static_cast<u64>(state[11] ^ d1), 10);
+        b[2] = KeccakRotl64(static_cast<u64>(state[12] ^ d2), 43);
+        b[12] = KeccakRotl64(static_cast<u64>(state[13] ^ d3), 25);
+        b[22] = KeccakRotl64(static_cast<u64>(state[14] ^ d4), 39);
+        b[23] = KeccakRotl64(static_cast<u64>(state[15] ^ d0), 41);
+        b[8] = KeccakRotl64(static_cast<u64>(state[16] ^ d1), 45);
+        b[18] = KeccakRotl64(static_cast<u64>(state[17] ^ d2), 15);
+        b[3] = KeccakRotl64(static_cast<u64>(state[18] ^ d3), 21);
+        b[13] = KeccakRotl64(static_cast<u64>(state[19] ^ d4), 8);
+        b[14] = KeccakRotl64(static_cast<u64>(state[20] ^ d0), 18);
+        b[24] = KeccakRotl64(static_cast<u64>(state[21] ^ d1), 2);
+        b[9] = KeccakRotl64(static_cast<u64>(state[22] ^ d2), 61);
+        b[19] = KeccakRotl64(static_cast<u64>(state[23] ^ d3), 56);
+        b[4] = KeccakRotl64(static_cast<u64>(state[24] ^ d4), 14);
+
+        state[0] = static_cast<u64>(b[0] ^ ((~b[1]) & b[2]));
+        state[1] = static_cast<u64>(b[1] ^ ((~b[2]) & b[3]));
+        state[2] = static_cast<u64>(b[2] ^ ((~b[3]) & b[4]));
+        state[3] = static_cast<u64>(b[3] ^ ((~b[4]) & b[0]));
+        state[4] = static_cast<u64>(b[4] ^ ((~b[0]) & b[1]));
+        state[5] = static_cast<u64>(b[5] ^ ((~b[6]) & b[7]));
+        state[6] = static_cast<u64>(b[6] ^ ((~b[7]) & b[8]));
+        state[7] = static_cast<u64>(b[7] ^ ((~b[8]) & b[9]));
+        state[8] = static_cast<u64>(b[8] ^ ((~b[9]) & b[5]));
+        state[9] = static_cast<u64>(b[9] ^ ((~b[5]) & b[6]));
+        state[10] = static_cast<u64>(b[10] ^ ((~b[11]) & b[12]));
+        state[11] = static_cast<u64>(b[11] ^ ((~b[12]) & b[13]));
+        state[12] = static_cast<u64>(b[12] ^ ((~b[13]) & b[14]));
+        state[13] = static_cast<u64>(b[13] ^ ((~b[14]) & b[10]));
+        state[14] = static_cast<u64>(b[14] ^ ((~b[10]) & b[11]));
+        state[15] = static_cast<u64>(b[15] ^ ((~b[16]) & b[17]));
+        state[16] = static_cast<u64>(b[16] ^ ((~b[17]) & b[18]));
+        state[17] = static_cast<u64>(b[17] ^ ((~b[18]) & b[19]));
+        state[18] = static_cast<u64>(b[18] ^ ((~b[19]) & b[15]));
+        state[19] = static_cast<u64>(b[19] ^ ((~b[15]) & b[16]));
+        state[20] = static_cast<u64>(b[20] ^ ((~b[21]) & b[22]));
+        state[21] = static_cast<u64>(b[21] ^ ((~b[22]) & b[23]));
+        state[22] = static_cast<u64>(b[22] ^ ((~b[23]) & b[24]));
+        state[23] = static_cast<u64>(b[23] ^ ((~b[24]) & b[20]));
+        state[24] = static_cast<u64>(b[24] ^ ((~b[20]) & b[21]));
         state[0] = static_cast<u64>(state[0] ^ kKeccakRoundConstants[round]);
-        CryptoSecureZero(b, sizeof(b));
-        CryptoSecureZero(c, sizeof(c));
+    }
+}
+
+inline void KeccakAbsorbBytes(u64 state[25], usize pos, const u8* input,
+                              usize size) noexcept {
+    usize offset = 0;
+    while (offset < size && ((pos + offset) & 7u) != 0) {
+        usize index = pos + offset;
+        state[index >> 3] ^= static_cast<u64>(input[offset])
+                             << static_cast<unsigned>((index & 7u) * 8u);
+        ++offset;
+    }
+    while (size - offset >= 8) {
+        usize index = pos + offset;
+        state[index >> 3] ^= CryptoLoadLE64(input + offset);
+        offset += 8;
+    }
+    while (offset < size) {
+        usize index = pos + offset;
+        state[index >> 3] ^= static_cast<u64>(input[offset])
+                             << static_cast<unsigned>((index & 7u) * 8u);
+        ++offset;
     }
 }
 
@@ -121,21 +181,39 @@ public:
             return false;
         }
         const u8* input = static_cast<const u8*>(data);
-        while (size != 0) {
-            if (pos_ == Rate) {
-                detail::KeccakF1600(state_);
-                pos_ = 0;
-            }
+        if (pos_ == Rate) {
+            detail::KeccakF1600(state_);
+            pos_ = 0;
+        }
+        if (pos_ != 0) {
             usize space = Rate - pos_;
             usize take = size < space ? size : space;
-            for (usize i = 0; i < take; ++i) {
-                usize index = pos_ + i;
-                state_[index >> 3] ^= static_cast<u64>(input[i])
-                                      << static_cast<unsigned>((index & 7u) * 8u);
-            }
+            detail::KeccakAbsorbBytes(state_, pos_, input, take);
             pos_ += take;
             input += take;
             size -= take;
+            if (pos_ == Rate && size != 0) {
+                detail::KeccakF1600(state_);
+                pos_ = 0;
+            }
+        }
+        if (pos_ == 0 && size >= Rate) {
+            while (size >= Rate) {
+                for (usize lane = 0; lane < Rate / 8; ++lane) {
+                    state_[lane] ^= detail::CryptoLoadLE64(input + lane * 8);
+                }
+                input += Rate;
+                size -= Rate;
+                pos_ = Rate;
+                if (size != 0) {
+                    detail::KeccakF1600(state_);
+                    pos_ = 0;
+                }
+            }
+        }
+        if (size != 0) {
+            detail::KeccakAbsorbBytes(state_, pos_, input, size);
+            pos_ += size;
         }
         return true;
     }
@@ -172,14 +250,38 @@ public:
         if (out == nullptr) {
             return false;
         }
-        for (usize i = 0; i < outLen; ++i) {
+        usize produced = 0;
+        while (produced < outLen) {
             if (pos_ == Rate) {
                 detail::KeccakF1600(state_);
                 pos_ = 0;
             }
-            out[i] = static_cast<u8>(state_[pos_ >> 3] >>
-                                     static_cast<unsigned>((pos_ & 7u) * 8u));
-            ++pos_;
+            usize space = Rate - pos_;
+            usize remaining = outLen - produced;
+            usize take = remaining < space ? remaining : space;
+            usize offset = 0;
+            while (offset < take && ((pos_ + offset) & 7u) != 0) {
+                usize index = pos_ + offset;
+                out[produced + offset] =
+                    static_cast<u8>(state_[index >> 3] >>
+                                    static_cast<unsigned>((index & 7u) * 8u));
+                ++offset;
+            }
+            while (take - offset >= 8) {
+                usize index = pos_ + offset;
+                detail::CryptoStoreLE64(out + produced + offset,
+                                        state_[index >> 3]);
+                offset += 8;
+            }
+            while (offset < take) {
+                usize index = pos_ + offset;
+                out[produced + offset] =
+                    static_cast<u8>(state_[index >> 3] >>
+                                    static_cast<unsigned>((index & 7u) * 8u));
+                ++offset;
+            }
+            pos_ += take;
+            produced += take;
         }
         return true;
     }

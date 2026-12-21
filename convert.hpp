@@ -13,6 +13,12 @@
 #include "types.hpp"
 #include "utility.hpp"
 
+#if defined(__GNUC__) || defined(__clang__)
+#define FTL_CONV_NOINLINE __attribute__((noinline))
+#else
+#define FTL_CONV_NOINLINE
+#endif
+
 namespace ftl::conv {
 
 struct IntFormat {
@@ -82,6 +88,60 @@ inline constexpr int HexNibble(char value) noexcept {
     return -1;
 }
 
+inline constexpr char kDigitPairs[] =
+    "00010203040506070809"
+    "10111213141516171819"
+    "20212223242526272829"
+    "30313233343536373839"
+    "40414243444546474849"
+    "50515253545556575859"
+    "60616263646566676869"
+    "70717273747576777879"
+    "80818283848586878889"
+    "90919293949596979899";
+
+inline constexpr Uint64 kDecimalPowers[] = {
+    1ULL,
+    10ULL,
+    100ULL,
+    1000ULL,
+    10000ULL,
+    100000ULL,
+    1000000ULL,
+    10000000ULL,
+    100000000ULL,
+    1000000000ULL,
+    10000000000ULL,
+    100000000000ULL,
+    1000000000000ULL,
+    10000000000000ULL,
+    100000000000000ULL,
+    1000000000000000ULL,
+    10000000000000000ULL,
+    100000000000000000ULL,
+    1000000000000000000ULL,
+    10000000000000000000ULL,
+};
+
+inline Size DecimalDigits(Uint64 value) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+    const unsigned bits = 64u - static_cast<unsigned>(
+        __builtin_clzll(static_cast<unsigned long long>(value)));
+#else
+    unsigned bits = 0;
+    Uint64 probe = value;
+    while (probe != 0) {
+        ++bits;
+        probe >>= 1;
+    }
+#endif
+    Size digits = static_cast<Size>((bits * 1233u) >> 12u);
+    if (value >= kDecimalPowers[digits]) {
+        ++digits;
+    }
+    return digits;
+}
+
 inline bool CopyFormatted(char* out, Size capacity, const char* text,
                           Size length, Size* outLength) noexcept {
     if (outLength != nullptr) {
@@ -105,6 +165,95 @@ inline bool WriteInteger(char* out, Size capacity, Uint64 magnitude,
             *outLength = 0;
         }
         return false;
+    }
+    if (base == 10 && magnitude < 10000ULL) {
+        Size digitCount = 0;
+        if (magnitude < 100ULL) {
+            digitCount = magnitude < 10ULL ? 1u : 2u;
+        } else {
+            digitCount = magnitude < 1000ULL ? 3u : 4u;
+        }
+        const Size signLength = negative ? 1u : 0u;
+        const Size required = signLength + digitCount;
+        if (outLength != nullptr) {
+            *outLength = required;
+        }
+        if (out == nullptr || capacity < required + 1u) {
+            return false;
+        }
+        out[required] = '\0';
+        char* digitsOut = out + signLength;
+        if (magnitude < 100ULL) {
+            if (magnitude < 10ULL) {
+                digitsOut[0] = static_cast<char>(
+                    '0' + static_cast<int>(magnitude));
+            } else {
+                const Size index = static_cast<Size>(magnitude) * 2u;
+                digitsOut[0] = kDigitPairs[index];
+                digitsOut[1] = kDigitPairs[index + 1u];
+            }
+        } else {
+            const Uint64 quotient = magnitude / 100u;
+            const Size lowIndex = static_cast<Size>(
+                magnitude - quotient * 100u) * 2u;
+            if (quotient < 10u) {
+                digitsOut[0] = static_cast<char>(
+                    '0' + static_cast<int>(quotient));
+                digitsOut[1] = kDigitPairs[lowIndex];
+                digitsOut[2] = kDigitPairs[lowIndex + 1u];
+            } else {
+                const Size highIndex = static_cast<Size>(quotient) * 2u;
+                digitsOut[0] = kDigitPairs[highIndex];
+                digitsOut[1] = kDigitPairs[highIndex + 1u];
+                digitsOut[2] = kDigitPairs[lowIndex];
+                digitsOut[3] = kDigitPairs[lowIndex + 1u];
+            }
+        }
+        if (negative) {
+            out[0] = '-';
+        }
+        return true;
+    }
+    if (base == 10) {
+        const Size digitCount =
+            magnitude == 0u ? 1u : DecimalDigits(magnitude);
+        const Size required = (negative ? 1u : 0u) + digitCount;
+        if (outLength != nullptr) {
+            *outLength = required;
+        }
+        if (out == nullptr || capacity < required + 1u) {
+            return false;
+        }
+        char* const end = out + required;
+        *end = '\0';
+        char* cursor = end;
+        Uint64 remaining = magnitude;
+        if (remaining == 0u) {
+            *--cursor = '0';
+        } else {
+            while (remaining >= 100u) {
+                const Uint64 quotient = remaining / 100u;
+                const Size pairIndex = static_cast<Size>(
+                    remaining - quotient * 100u) * 2u;
+                cursor -= 2;
+                cursor[0] = kDigitPairs[pairIndex];
+                cursor[1] = kDigitPairs[pairIndex + 1u];
+                remaining = quotient;
+            }
+            if (remaining < 10u) {
+                *--cursor = static_cast<char>(
+                    '0' + static_cast<int>(remaining));
+            } else {
+                const Size pairIndex = static_cast<Size>(remaining) * 2u;
+                cursor -= 2;
+                cursor[0] = kDigitPairs[pairIndex];
+                cursor[1] = kDigitPairs[pairIndex + 1u];
+            }
+        }
+        if (negative) {
+            out[0] = '-';
+        }
+        return true;
     }
     const char* digits = uppercase ? "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
                                    : "0123456789abcdefghijklmnopqrstuvwxyz";
@@ -513,6 +662,92 @@ inline bool ParseIntegerMagnitude(const char* text, bool allowNegative,
     return true;
 }
 
+template <typename Clean>
+FTL_CONV_NOINLINE bool ParseDecimalTail(const char*& cursor,
+                                        Uint64& accumulator, bool negative,
+                                        Uint64 positiveMax,
+                                        Uint64 negativeMax) noexcept {
+    const Uint64 limit = negative ? negativeMax : positiveMax;
+    const Uint64 cutoff = limit / 10u;
+    const Uint64 cutLast = limit % 10u;
+    for (;;) {
+        const unsigned digit = static_cast<unsigned>(
+            static_cast<unsigned char>(*cursor) -
+            static_cast<unsigned char>('0'));
+        if (digit > 9u) {
+            break;
+        }
+        if (accumulator > cutoff ||
+            (accumulator == cutoff && digit > cutLast)) {
+            return false;
+        }
+        accumulator = accumulator * 10u + digit;
+        ++cursor;
+    }
+    return true;
+}
+
+template <typename Clean>
+inline bool ParseSignedDecimalStrict(const char* text, Clean* out) noexcept {
+    if (text == nullptr) {
+        return false;
+    }
+    const Uint64 positiveMax =
+        static_cast<Uint64>(ftl::NumericLimits<Clean>::Max());
+    const Uint64 negativeMax = positiveMax + 1u;
+    const char* cursor = text;
+    bool negative = false;
+    if (*cursor == '+' || *cursor == '-') {
+        negative = *cursor == '-';
+        ++cursor;
+    }
+    if (*cursor < '0' || *cursor > '9') {
+        return false;
+    }
+    while (*cursor == '0') {
+        ++cursor;
+    }
+    Uint64 accumulator = 0;
+    Size digits = 0;
+    for (; digits < 18u; ++digits) {
+        const unsigned digit = static_cast<unsigned>(
+            static_cast<unsigned char>(*cursor) -
+            static_cast<unsigned char>('0'));
+        if (digit > 9u) {
+            break;
+        }
+        accumulator = accumulator * 10u + digit;
+        ++cursor;
+    }
+    if (digits == 18u) {
+        const unsigned digit = static_cast<unsigned>(
+            static_cast<unsigned char>(*cursor) -
+            static_cast<unsigned char>('0'));
+        if (digit <= 9u &&
+            !ParseDecimalTail<Clean>(cursor, accumulator, negative,
+                                     positiveMax, negativeMax)) {
+            return false;
+        }
+    }
+    const Uint64 limit = negative ? negativeMax : positiveMax;
+    if (*cursor != '\0' || accumulator > limit) {
+        return false;
+    }
+    Clean parsed = static_cast<Clean>(0);
+    if (negative) {
+        if (accumulator == negativeMax) {
+            parsed = ftl::NumericLimits<Clean>::Min();
+        } else {
+            parsed = static_cast<Clean>(
+                -static_cast<Clean>(accumulator));
+        }
+    } else {
+        parsed = static_cast<Clean>(accumulator);
+    }
+    *out = parsed;
+    return true;
+}
+
 template <typename T>
 inline bool ParseFloatValue(const char* text, T* out, bool allowWhitespace,
                             const char** endPtr) noexcept {
@@ -845,6 +1080,9 @@ TryParseSigned(const char* text, T* out, int base = 10,
         return false;
     }
     using Clean = ftl::RemoveCvT<T>;
+    if (base == 10 && !allowWhitespace && end == nullptr) {
+        return detail::ParseSignedDecimalStrict<Clean>(text, out);
+    }
     const Uint64 positiveMax =
         static_cast<Uint64>(ftl::NumericLimits<Clean>::Max());
     const Uint64 negativeMax = positiveMax + 1u;
@@ -1135,3 +1373,5 @@ inline bool FromHex(const char* hex, void* out, Size outCapacity,
 }
 
 } // namespace ftl::conv
+
+#undef FTL_CONV_NOINLINE

@@ -30,13 +30,36 @@ inline Uint64 HashBytes64(const void* data, Size size) noexcept {
 }
 
 inline Size MixHash64(Uint64 value) noexcept {
-    value += kGolden;
-    value ^= value >> 30;
-    value *= static_cast<Uint64>(0xBF58476D1CE4E5B9ULL);
-    value ^= value >> 27;
-    value *= static_cast<Uint64>(0x94D049BB133111EBULL);
-    value ^= value >> 31;
+    value ^= value >> 33;
+    value *= static_cast<Uint64>(0xff51afd7ed558ccdULL);
+    value ^= value >> 33;
     return static_cast<Size>(value);
+}
+
+inline Uint64 HashStringBytes(const Uint8* bytes, Size total) noexcept {
+    Uint32 result = 2166136261u;
+    if (total == 4) {
+        result = (result ^ static_cast<Uint32>(bytes[0])) * 16777619u;
+        result = (result ^ static_cast<Uint32>(bytes[1])) * 16777619u;
+        result = (result ^ static_cast<Uint32>(bytes[2])) * 16777619u;
+        result = (result ^ static_cast<Uint32>(bytes[3])) * 16777619u;
+        return static_cast<Uint64>(result);
+    }
+    if (total == 3) {
+        result = (result ^ static_cast<Uint32>(bytes[0])) * 16777619u;
+        result = (result ^ static_cast<Uint32>(bytes[1])) * 16777619u;
+        result = (result ^ static_cast<Uint32>(bytes[2])) * 16777619u;
+        return static_cast<Uint64>(result);
+    }
+    if (total == 2) {
+        result = (result ^ static_cast<Uint32>(bytes[0])) * 16777619u;
+        result = (result ^ static_cast<Uint32>(bytes[1])) * 16777619u;
+        return static_cast<Uint64>(result);
+    }
+    for (Size i = 0; i < total; ++i) {
+        result = (result ^ static_cast<Uint32>(bytes[i])) * 16777619u;
+    }
+    return static_cast<Uint64>(result);
 }
 
 } // namespace hash_detail
@@ -82,13 +105,8 @@ struct hash<string> {
     Size operator()(const string& value) const noexcept {
         const Uint8* bytes =
             reinterpret_cast<const Uint8*>(value.data());
-        Uint64 result = hash_detail::kFnvOffset;
-        const Size total = value.size();
-        for (Size i = 0; i < total; ++i) {
-            result ^= static_cast<Uint64>(bytes[i]);
-            result *= hash_detail::kFnvPrime;
-        }
-        return static_cast<Size>(result);
+        return static_cast<Size>(
+            hash_detail::HashStringBytes(bytes, value.size()));
     }
 };
 
@@ -122,6 +140,15 @@ inline bool CopyStateOk(const T& source, const T& copy) noexcept {
     }
 }
 
+template <typename T, typename Arg>
+inline T ConvertEntryArg(Arg&& value) noexcept {
+    if constexpr (ftl::IsArithmeticV<T> || ftl::IsEnumV<T>) {
+        return static_cast<T>(value);
+    } else {
+        return ftl::Forward<Arg>(value);
+    }
+}
+
 // Local staged copy/move used before a possible rehash invalidates aliases.
 // Локальная копия/перемещение до возможного rehash, пока алиасы валидны.
 template <typename T>
@@ -135,7 +162,7 @@ public:
     template <typename Arg>
     bool Build(Arg&& argument) noexcept {
         T* object = ::new (ftl::Place, static_cast<void*>(storage_))
-            T(ftl::Forward<Arg>(argument));
+            T(ConvertEntryArg<T>(ftl::Forward<Arg>(argument)));
         engaged_ = true;
         if constexpr (ftl::IsLValueReference<Arg&&>::value &&
                       CopyStateCheckableV<T>) {
@@ -226,7 +253,7 @@ public:
                 return;
             }
             while (index_ < map_->capacity_ &&
-                   map_->states_[index_] != kOccupiedState) {
+                   !map_->IsOccupiedAt(index_)) {
                 ++index_;
             }
         }
@@ -249,13 +276,11 @@ public:
         : entries_(other.entries_),
           states_(other.states_),
           capacity_(other.capacity_),
-          size_(other.size_),
-          used_(other.used_) {
+          size_(other.size_) {
         other.entries_ = nullptr;
         other.states_ = nullptr;
         other.capacity_ = 0;
         other.size_ = 0;
-        other.used_ = 0;
         FTL_CORE_DEBUG_TAKE(other);
     }
 
@@ -290,12 +315,10 @@ public:
         states_ = other.states_;
         capacity_ = other.capacity_;
         size_ = other.size_;
-        used_ = other.used_;
         other.entries_ = nullptr;
         other.states_ = nullptr;
         other.capacity_ = 0;
         other.size_ = 0;
-        other.used_ = 0;
         FTL_CORE_DEBUG_TAKE(other);
         FTL_CORE_DEBUG_CLAIM();
         return *this;
@@ -312,6 +335,50 @@ public:
     bool insert(const K& key, const V& value) noexcept {
         DebugTouch("insert");
         const Size keyHash = hash<K>{}(key);
+        if (capacity_ != 0) {
+            const Size mask = capacity_ - 1;
+            const Size limit = LoadLimit(capacity_);
+            Size slot = SlotForHash(keyHash, mask);
+            for (;;) {
+                if (!IsOccupiedAt(slot)) {
+                    if (size_ + 1 <= limit &&
+                        !AddressInEntries(static_cast<const void*>(&key)) &&
+                        !AddressInEntries(static_cast<const void*>(&value))) {
+                        Entry* entry = ::new (
+                            ftl::Place,
+                            static_cast<void*>(entries_ + slot))
+                            Entry{key, value, keyHash};
+                        const bool keyOk =
+                            map_detail::CopyStateOk(key, entry->key);
+                        const bool valueOk =
+                            map_detail::CopyStateOk(value, entry->value);
+                        if (!keyOk || !valueOk) {
+                            entry->~Entry();
+                            return false;
+                        }
+                        BitSet(states_, slot);
+                        ++size_;
+                        return true;
+                    }
+                    break;
+                }
+                if (entries_[slot].hash == keyHash &&
+                    entries_[slot].key == key) {
+                    if (AddressInEntries(static_cast<const void*>(&value)) ||
+                        map_detail::CopyStateCheckableV<V>) {
+                        map_detail::AliasedStage<V> safeValue;
+                        if (!safeValue.Build(value)) {
+                            return false;
+                        }
+                        entries_[slot].value = safeValue.MoveOut();
+                    } else {
+                        entries_[slot].value = value;
+                    }
+                    return true;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
         const Size existing = FindIndex(key, keyHash);
         if (existing != kInvalidIndex) {
             if (AddressInEntries(static_cast<const void*>(&value)) ||
@@ -367,7 +434,9 @@ public:
                     return true;
                 }
             }
-            entries_[existing].value = ftl::Forward<VArg>(value);
+            entries_[existing].value =
+                map_detail::ConvertEntryArg<V>(
+                    ftl::Forward<VArg>(value));
             return true;
         }
         if (AddressInEntries(static_cast<const void*>(&key)) ||
@@ -535,7 +604,22 @@ public:
             return false;
         }
         entries_[index].~Entry();
-        states_[index] = kDeletedState;
+        const Size mask = capacity_ - 1;
+        Size hole = index;
+        Size next = (hole + 1) & mask;
+        while (IsOccupiedAt(next)) {
+            const Size home = entries_[next].hash & mask;
+            if (((hole - home) & mask) < ((next - home) & mask)) {
+                ::new (ftl::Place, static_cast<void*>(entries_ + hole))
+                    Entry{ftl::Move(entries_[next].key),
+                          ftl::Move(entries_[next].value),
+                          entries_[next].hash};
+                entries_[next].~Entry();
+                hole = next;
+            }
+            next = (next + 1) & mask;
+        }
+        ClearBit(states_, hole);
         --size_;
         return true;
     }
@@ -544,18 +628,15 @@ public:
         DebugTouch("clear");
         if (entries_ != nullptr) {
             for (Size i = 0; i < capacity_; ++i) {
-                if (states_[i] == kOccupiedState) {
+                if (IsOccupiedAt(i)) {
                     entries_[i].~Entry();
                 }
             }
         }
         if (states_ != nullptr) {
-            for (Size i = 0; i < capacity_; ++i) {
-                states_[i] = kEmptyState;
-            }
+            ftl::mem::Zero(states_, (StateWordCount(capacity_)) * sizeof(Uint64));
         }
         size_ = 0;
-        used_ = 0;
     }
 
     bool reserve(Size count) noexcept {
@@ -597,7 +678,7 @@ public:
         if (newCapacity < minimum) {
             newCapacity = minimum;
         }
-        if (newCapacity == capacity_ && used_ == size_) {
+        if (newCapacity == capacity_) {
             return true;
         }
         return RehashTo(newCapacity);
@@ -655,7 +736,7 @@ public:
         Entry* temporaryEntries = entries_;
         entries_ = other.entries_;
         other.entries_ = temporaryEntries;
-        Uint8* temporaryStates = states_;
+        Uint64* temporaryStates = states_;
         states_ = other.states_;
         other.states_ = temporaryStates;
         Size temporary = capacity_;
@@ -664,9 +745,6 @@ public:
         temporary = size_;
         size_ = other.size_;
         other.size_ = temporary;
-        temporary = used_;
-        used_ = other.used_;
-        other.used_ = temporary;
         FTL_CORE_DEBUG_SWAP(other);
     }
 
@@ -675,14 +753,48 @@ private:
         FTL_CORE_DEBUG_TOUCH(HashMap, operation);
     }
 
-    static constexpr Uint8 kEmptyState = 0;
-    static constexpr Uint8 kOccupiedState = 1;
-    static constexpr Uint8 kDeletedState = 2;
+    static unsigned TrailingZeroBit(Uint64 value) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+        return static_cast<unsigned>(__builtin_ctzll(value));
+#else
+        unsigned count = 0;
+        while ((value & 1ULL) == 0) {
+            value >>= 1;
+            ++count;
+        }
+        return count;
+#endif
+    }
+
+    static Size StateWordCount(Size capacity) noexcept {
+        return (capacity + 63u) >> 6;
+    }
+
+    static bool BitIsSet(const Uint64* states, Size index) noexcept {
+        return ((states[index >> 6] >> (index & 63u)) & 1ULL) != 0;
+    }
+
+    static void BitSet(Uint64* states, Size index) noexcept {
+        states[index >> 6] |= static_cast<Uint64>(1) << (index & 63u);
+    }
+
+    static void ClearBit(Uint64* states, Size index) noexcept {
+        states[index >> 6] &= ~(static_cast<Uint64>(1) << (index & 63u));
+    }
+
+    bool IsOccupiedAt(Size index) const noexcept {
+        return BitIsSet(states_, index);
+    }
 
     // floor(capacity * 7 / 10) without overflow.
     // floor(capacity * 7 / 10) без переполнения.
     static Size LoadLimit(Size capacity) noexcept {
         return (capacity / 10) * 7 + ((capacity % 10) * 7) / 10;
+    }
+
+    // Capacity is always a power of two; the hash map uses low hash bits.
+    static Size SlotForHash(Size keyHash, Size mask) noexcept {
+        return keyHash & mask;
     }
 
     static V& OomFallback() noexcept {
@@ -702,7 +814,7 @@ private:
 
     Size FirstOccupied() const noexcept {
         Size index = 0;
-        while (index < capacity_ && states_[index] != kOccupiedState) {
+        while (index < capacity_ && !IsOccupiedAt(index)) {
             ++index;
         }
         return index;
@@ -713,85 +825,83 @@ private:
             return kInvalidIndex;
         }
         const Size mask = capacity_ - 1;
-        Size slot = keyHash & mask;
-        for (Size probe = 0; probe < capacity_; ++probe) {
-            const Uint8 state = states_[slot];
-            if (state == kEmptyState) {
+        Size slot = SlotForHash(keyHash, mask);
+        for (;;) {
+            if (!IsOccupiedAt(slot)) {
                 return kInvalidIndex;
             }
-            if (state == kOccupiedState && entries_[slot].hash == keyHash &&
+            if (entries_[slot].hash == keyHash &&
                 entries_[slot].key == key) {
                 return slot;
             }
             slot = (slot + 1) & mask;
         }
-        return kInvalidIndex;
     }
 
     bool EnsureInsertCapacity() noexcept {
         if (capacity_ == 0) {
             return RehashTo(8);
         }
-        if (size_ + 1 > LoadLimit(capacity_)) {
+        const Size limit = LoadLimit(capacity_);
+        if (size_ + 1 > limit) {
             if (capacity_ > kInvalidIndex / 2) {
                 return false;
             }
             return RehashTo(capacity_ * 2);
-        }
-        if (used_ + 1 > LoadLimit(capacity_)) {
-            return RehashTo(capacity_);
         }
         return true;
     }
 
     struct InsertPreparation {
         Entry* Entries = nullptr;
-        Uint8* States = nullptr;
+        Uint64* States = nullptr;
         Size Capacity = 0;
     };
 
     bool AllocateTables(Size newCapacity, Entry** outEntries,
-                        Uint8** outStates) noexcept {
+                        Uint64** outStates) noexcept {
         if (newCapacity > kInvalidIndex / sizeof(Entry)) {
+            return false;
+        }
+        const Size words = StateWordCount(newCapacity);
+        if (words > kInvalidIndex / sizeof(Uint64)) {
             return false;
         }
         Entry* newEntries = core_detail::AllocStorage<Entry>(newCapacity);
         if (newEntries == nullptr) {
             return false;
         }
-        Uint8* newStates = core_detail::AllocStorage<Uint8>(newCapacity);
+        Uint64* newStates = core_detail::AllocStorage<Uint64>(words);
         if (newStates == nullptr) {
             core_detail::FreeStorage(newEntries);
             return false;
         }
-        for (Size i = 0; i < newCapacity; ++i) {
-            newStates[i] = kEmptyState;
-        }
+        ftl::mem::Zero(newStates, words * sizeof(Uint64));
         *outEntries = newEntries;
         *outStates = newStates;
         return true;
     }
 
-    void CommitTables(Entry* newEntries, Uint8* newStates,
+    void CommitTables(Entry* newEntries, Uint64* newStates,
                       Size newCapacity) noexcept {
         const Size mask = newCapacity - 1;
         if (entries_ != nullptr) {
-            for (Size i = 0; i < capacity_; ++i) {
-                if (states_[i] != kOccupiedState) {
-                    continue;
-                }
-                const Size entryHash = entries_[i].hash;
-                Size slot = entryHash & mask;
-                while (newStates[slot] == kOccupiedState) {
-                    slot = (slot + 1) & mask;
-                }
-                ::new (ftl::Place, static_cast<void*>(newEntries + slot))
-                    Entry{ftl::Move(entries_[i].key),
-                          ftl::Move(entries_[i].value), entryHash};
-                newStates[slot] = kOccupiedState;
-            }
-            for (Size i = 0; i < capacity_; ++i) {
-                if (states_[i] == kOccupiedState) {
+            const Size oldWords = StateWordCount(capacity_);
+            for (Size wordIndex = 0; wordIndex < oldWords; ++wordIndex) {
+                Uint64 bits = states_[wordIndex];
+                while (bits != 0) {
+                    const unsigned bit = TrailingZeroBit(bits);
+                    bits &= bits - 1;
+                    const Size i = (wordIndex << 6) + bit;
+                    const Size entryHash = entries_[i].hash;
+                    Size slot = SlotForHash(entryHash, mask);
+                    while (BitIsSet(newStates, slot)) {
+                        slot = (slot + 1) & mask;
+                    }
+                    ::new (ftl::Place, static_cast<void*>(newEntries + slot))
+                        Entry{ftl::Move(entries_[i].key),
+                              ftl::Move(entries_[i].value), entryHash};
+                    BitSet(newStates, slot);
                     entries_[i].~Entry();
                 }
             }
@@ -801,7 +911,6 @@ private:
         entries_ = newEntries;
         states_ = newStates;
         capacity_ = newCapacity;
-        used_ = size_;
     }
 
     bool PrepareInsertTables(InsertPreparation& preparation) noexcept {
@@ -816,8 +925,6 @@ private:
                 return false;
             }
             target = capacity_ * 2;
-        } else if (used_ + 1 > LoadLimit(capacity_)) {
-            target = capacity_;
         } else {
             return true;
         }
@@ -870,18 +977,15 @@ private:
             return kInvalidIndex;
         }
         const Size mask = capacity_ - 1;
-        Size slot = keyHash & mask;
-        Size firstDeleted = kInvalidIndex;
-        for (Size probe = 0; probe < capacity_; ++probe) {
-            const Uint8 state = states_[slot];
-            if (state == kEmptyState) {
-                const bool reusedDeleted = firstDeleted != kInvalidIndex;
-                if (reusedDeleted) {
-                    slot = firstDeleted;
-                }
-                Entry* entry = ::new (ftl::Place,
-                                      static_cast<void*>(entries_ + slot))
-                    Entry{ftl::Forward<KArg>(key), ftl::Forward<VArg>(value),
+        Size slot = SlotForHash(keyHash, mask);
+        for (;;) {
+            if (!IsOccupiedAt(slot)) {
+                Entry* entry = ::new (
+                    ftl::Place, static_cast<void*>(entries_ + slot))
+                    Entry{map_detail::ConvertEntryArg<K>(
+                              ftl::Forward<KArg>(key)),
+                          map_detail::ConvertEntryArg<V>(
+                              ftl::Forward<VArg>(value)),
                           keyHash};
                 bool keyOk = true;
                 if constexpr (ftl::IsLValueReference<KArg&&>::value) {
@@ -897,19 +1001,12 @@ private:
                     entry->~Entry();
                     return kInvalidIndex;
                 }
-                states_[slot] = kOccupiedState;
+                BitSet(states_, slot);
                 ++size_;
-                if (!reusedDeleted) {
-                    ++used_;
-                }
                 return slot;
-            }
-            if (state == kDeletedState && firstDeleted == kInvalidIndex) {
-                firstDeleted = slot;
             }
             slot = (slot + 1) & mask;
         }
-        return kInvalidIndex;
     }
 
     bool RehashTo(Size newCapacity) noexcept {
@@ -923,7 +1020,7 @@ private:
             }
         }
         Entry* newEntries = nullptr;
-        Uint8* newStates = nullptr;
+        Uint64* newStates = nullptr;
         if (!AllocateTables(newCapacity, &newEntries, &newStates)) {
             return false;
         }
@@ -940,7 +1037,7 @@ private:
             return false;
         }
         for (Size i = 0; i < other.capacity_; ++i) {
-            if (other.states_[i] != kOccupiedState) {
+            if (!other.IsOccupiedAt(i)) {
                 continue;
             }
             const Entry& entry = other.entries_[i];
@@ -955,7 +1052,7 @@ private:
     void Release() noexcept {
         if (entries_ != nullptr) {
             for (Size i = 0; i < capacity_; ++i) {
-                if (states_[i] == kOccupiedState) {
+                if (IsOccupiedAt(i)) {
                     entries_[i].~Entry();
                 }
             }
@@ -968,14 +1065,12 @@ private:
         states_ = nullptr;
         capacity_ = 0;
         size_ = 0;
-        used_ = 0;
     }
 
     Entry* entries_ = nullptr;
-    Uint8* states_ = nullptr;
+    Uint64* states_ = nullptr;
     Size capacity_ = 0;
     Size size_ = 0;
-    Size used_ = 0;
     FTL_CORE_DEBUG_OWNER_FIELD
 };
 

@@ -423,6 +423,111 @@ void TestBinaryAndSelfAppend() {
     CHECK(terminator.Validate());
 }
 
+void TestSsoMutationRegression() {
+    {
+        ftl::sf::String mutated("0123456789");
+        mutated.data()[5] = '\0';
+        CHECK(mutated.size() == 5);
+        CHECK(mutated.append("XY", 2));
+        CHECK(mutated == "01234XY");
+        CHECK(mutated.size() == 7);
+        CHECK(mutated.c_str()[7] == '\0');
+        CHECK(mutated.Validate());
+        for (ftl::sf::usize i = mutated.size(); i < 16; ++i) {
+            CHECK(mutated.data()[i] == '\0');
+        }
+        CHECK(mutated.substr(2, 5) == "234XY");
+        CHECK(mutated.substr(2, 5).Validate());
+        CHECK(mutated.find("XY") == 5);
+        CHECK(mutated.append("!", 1));
+        CHECK(mutated == "01234XY!");
+        CHECK(mutated.size() == 8);
+        CHECK(mutated.c_str()[8] == '\0');
+        CHECK(mutated.Validate());
+        for (ftl::sf::usize i = mutated.size(); i < 16; ++i) {
+            CHECK(mutated.data()[i] == '\0');
+        }
+    }
+
+    {
+        ftl::sf::String stale("ab");
+        stale.data()[8] = 'X';
+        CHECK(stale.size() == 2);
+        CHECK(stale.append("CDEFGH", 6));
+        CHECK(stale == "abCDEFGH");
+        CHECK(stale.size() == 8);
+        CHECK(stale.c_str()[8] == '\0');
+        CHECK(stale.data()[8] == '\0');
+        CHECK(stale.Validate());
+        CHECK(stale.substr(2, 2) == "CD");
+        CHECK(stale.substr(2, 2).Validate());
+        CHECK(stale.append("ij", 2));
+        CHECK(stale == "abCDEFGHij");
+        CHECK(stale.Validate());
+    }
+
+    {
+        ftl::sf::String mutatedNul("abcdefghij");
+        mutatedNul.data()[3] = '\0';
+        CHECK(mutatedNul.size() == 3);
+        CHECK(mutatedNul.substr(5, 5).empty());
+        CHECK(mutatedNul.substr(5, 5).Validate());
+        CHECK(mutatedNul.substr(2, 1) == "c");
+        CHECK(mutatedNul.substr(2, 1).Validate());
+        CHECK(mutatedNul.substr(3, 3).empty());
+        CHECK(mutatedNul.substr(3, 3).Validate());
+        CHECK(mutatedNul.substr(0, 10) == "abc");
+        CHECK(mutatedNul.substr(0, 10).Validate());
+        CHECK(mutatedNul.substr(0).size() == 3);
+        CHECK(mutatedNul.substr(0).Validate());
+    }
+
+    {
+        const char base[] = "0123456789abcde";
+        for (ftl::sf::usize length = 0; length <= 15; ++length) {
+            for (ftl::sf::usize nulAt = 0; nulAt <= length; ++nulAt) {
+                ftl::sf::String text(base, length);
+                text.data()[nulAt] = '\0';
+                CHECK(text.size() == nulAt);
+                for (ftl::sf::usize position = 0; position <= length + 2;
+                     ++position) {
+                    for (ftl::sf::usize count = 0; count <= length + 2;
+                         ++count) {
+                        ftl::sf::String sub = text.substr(position, count);
+                        ftl::sf::usize expectedLength = 0;
+                        if (position <= nulAt) {
+                            const ftl::sf::usize remaining = nulAt - position;
+                            expectedLength = count < remaining ? count
+                                                               : remaining;
+                        }
+                        CHECK(sub.size() == expectedLength);
+                        for (ftl::sf::usize i = 0; i < expectedLength; ++i) {
+                            CHECK(sub.data()[i] == base[position + i]);
+                        }
+                        CHECK(sub.c_str()[expectedLength] == '\0');
+                        for (ftl::sf::usize i = expectedLength; i < 16; ++i) {
+                            CHECK(sub.data()[i] == '\0');
+                        }
+                        CHECK(sub.Validate());
+                    }
+                    ftl::sf::String defaultSub = text.substr(position);
+                    const ftl::sf::usize expectedDefault =
+                        position <= nulAt ? nulAt - position : 0;
+                    CHECK(defaultSub.size() == expectedDefault);
+                    for (ftl::sf::usize i = 0; i < expectedDefault; ++i) {
+                        CHECK(defaultSub.data()[i] == base[position + i]);
+                    }
+                    CHECK(defaultSub.c_str()[expectedDefault] == '\0');
+                    for (ftl::sf::usize i = expectedDefault; i < 16; ++i) {
+                        CHECK(defaultSub.data()[i] == '\0');
+                    }
+                    CHECK(defaultSub.Validate());
+                }
+            }
+        }
+    }
+}
+
 void TestCopyMoveSwap() {
     ftl::sf::String inlineSource("inline");
     ftl::sf::String inlineCopy(inlineSource);
@@ -695,6 +800,83 @@ void TestMtString() {
     CHECK(finalCopy.Validate());
 }
 
+void TestMtStringEditView() {
+    ftl::sf::mt::String editable("base");
+    CHECK(editable.edit([](ftl::sf::String& text) {
+        text.append("-edit", 5);
+        return text.size();
+    }) == 9);
+    CHECK(editable.view([](const ftl::sf::String& text) {
+        return text == "base-edit" && text.Validate();
+    }));
+    const ftl::sf::mt::String& constEditable = editable;
+    CHECK(constEditable.view([](const ftl::sf::String& text) {
+        return text.size();
+    }) == 9);
+    CHECK(editable.edit([](ftl::sf::String& text) {
+        text.data()[0] = 'B';
+        return text.c_str()[0];
+    }) == 'B');
+    CHECK(editable.view([](const ftl::sf::String& text) {
+        return text == "Base-edit" && text.Validate();
+    }));
+    const auto viewSize = [](const ftl::sf::String& text) {
+        return text.size();
+    };
+    static_assert(std::is_same_v<decltype(editable.view(viewSize)),
+                                 ftl::sf::usize>);
+    const auto viewRef = [](const ftl::sf::String& text)
+        -> const ftl::sf::String& { return text; };
+    static_assert(std::is_same_v<decltype(constEditable.view(viewRef)),
+                                 const ftl::sf::String&>);
+
+    ftl::sf::mt::String shared("seed");
+    constexpr int kThreads = 4;
+    constexpr int kIterations = 250;
+    const ftl::sf::usize expected =
+        4 + static_cast<ftl::sf::usize>(kThreads) *
+                static_cast<ftl::sf::usize>(kIterations) * 2;
+    std::atomic<bool> done{false};
+    ftl::mt::Thread observer([&shared, &done] {
+        while (!done.load(std::memory_order_relaxed)) {
+            const ftl::sf::usize size = shared.view(
+                [](const ftl::sf::String& text) {
+                    CHECK(text.Validate());
+                    return text.size();
+                });
+            CHECK(size <= expected);
+        }
+    });
+    ftl::mt::Thread workers[kThreads];
+    for (int worker = 0; worker < kThreads; ++worker) {
+        workers[worker] = ftl::mt::Thread([&shared] {
+            for (int i = 0; i < kIterations; ++i) {
+                const ftl::sf::usize size = shared.edit(
+                    [](ftl::sf::String& text) {
+                        text.append("ab", 2);
+                        return text.size();
+                    });
+                CHECK(size > 0);
+            }
+        });
+    }
+    for (int worker = 0; worker < kThreads; ++worker) {
+        workers[worker].join();
+    }
+    done.store(true, std::memory_order_relaxed);
+    observer.join();
+    CHECK(shared.view([](const ftl::sf::String& text) {
+        return text.size();
+    }) == expected);
+    CHECK(shared.edit([](ftl::sf::String& text) {
+        text.push_back('!');
+        return text.size();
+    }) == expected + 1);
+    CHECK(shared.view([](const ftl::sf::String& text) {
+        return text.size() == expected + 1 && text.Validate();
+    }));
+}
+
 } // namespace
 
 int main() {
@@ -713,10 +895,12 @@ int main() {
     TestBasicsAndSso();
     TestOperations();
     TestBinaryAndSelfAppend();
+    TestSsoMutationRegression();
     TestCopyMoveSwap();
     TestLongAndCapacity();
     TestHash();
     TestMtString();
+    TestMtStringEditView();
 
     std::printf("sf string tests passed (diag=%llu)\n",
                 static_cast<unsigned long long>(

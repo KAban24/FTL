@@ -320,6 +320,9 @@ void TestGlobalApi() {
 } // namespace
 
 int main() {
+    assert(gGlobalLifetime.Pointer != nullptr);
+    assert(ftl::owns(gGlobalLifetime.Pointer));
+    assert(ftl::usable_size(gGlobalLifetime.Pointer) >= 64);
     TestBasics();
     TestAligned();
     TestRealloc();

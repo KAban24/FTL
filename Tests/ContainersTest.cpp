@@ -1162,6 +1162,17 @@ void TestLockedAndMt() {
     CHECK(locked.WithLock([](const int& value) {
         return value;
     }) == 16);
+    CHECK(locked.edit([](int& value) {
+        value += 10;
+        return value;
+    }) == 26);
+    CHECK(locked.view([](const int& value) {
+        return value;
+    }) == 26);
+    const ftl::sf::mt::Locked<int>& constLocked = locked;
+    CHECK(constLocked.view([](const int& value) {
+        return value == 26;
+    }));
 
     ftl::sf::mt::Locked<ftl::sf::String> lockedString("a");
     CHECK(lockedString.WithLock([](ftl::sf::String& text) {
@@ -1170,6 +1181,13 @@ void TestLockedAndMt() {
     }) == 2);
     CHECK(lockedString.WithLock([](const ftl::sf::String& text) {
         return text == "ab";
+    }));
+    CHECK(lockedString.edit([](ftl::sf::String& text) {
+        text.push_back('c');
+        return text.size();
+    }) == 3);
+    CHECK(lockedString.view([](const ftl::sf::String& text) {
+        return text == "abc" && text.Validate();
     }));
 
     ftl::sf::mt::Vector<int> vector;
@@ -1205,11 +1223,38 @@ void TestLockedAndMt() {
         data.push_back(5);
     }));
     CHECK(vector.size() == 4);
+    CHECK(vector.edit([](ftl::sf::Vector<int>& data) {
+        data.push_back(6);
+        data[0] = 10;
+        return data.size();
+    }) == 5);
+    CHECK(vector.view([](const ftl::sf::Vector<int>& data) {
+        return data.size() == 5 && data[0] == 10 && data[4] == 6;
+    }));
+    const ftl::sf::mt::Vector<int>& constVector = vector;
+    CHECK(constVector.view([](const ftl::sf::Vector<int>& data) {
+        return data.size() == 5;
+    }));
     vector.clear();
     CHECK(vector.empty());
     ftl::sf::mt::Vector<int> preallocated(32);
     CHECK(preallocated.capacity() >= 32);
     CHECK(preallocated.push_back(7));
+
+    ftl::sf::mt::Vector<int> sortable;
+    const int unsorted[] = {9, 1, 5, 3, 7, 2, 8, 4, 6, 0};
+    for (int value : unsorted) {
+        CHECK(sortable.push_back(value));
+    }
+    ftl::sort::basic(sortable);
+    const ftl::sf::Vector<int> sortedSnapshot = sortable.Snapshot();
+    CHECK(sortedSnapshot.size() == 10);
+    for (ftl::sf::usize i = 0; i < sortedSnapshot.size(); ++i) {
+        CHECK(sortedSnapshot[i] == static_cast<int>(i));
+    }
+    CHECK(sortable.view([](const ftl::sf::Vector<int>& data) {
+        return data.size() == 10 && data[0] == 0 && data[9] == 9;
+    }));
 
     ftl::sf::mt::HashMap<ftl::sf::String, int> sharedMap;
     CHECK(sharedMap.insert("one", 1));
@@ -1238,6 +1283,28 @@ void TestLockedAndMt() {
     CHECK(sharedMap.TryWithLock([](ftl::sf::HashMap<ftl::sf::String, int>& data) {
         return data.insert("three", 3);
     }));
+    CHECK(sharedMap.edit([](ftl::sf::HashMap<ftl::sf::String, int>& data) {
+        const bool inserted = data.insert("four", 4);
+        int* twoValue = data.find("two");
+        if (twoValue != nullptr) {
+            *twoValue += 10;
+        }
+        return inserted ? data.size() : static_cast<ftl::sf::usize>(0);
+    }) == 3);
+    CHECK(sharedMap.view(
+        [](const ftl::sf::HashMap<ftl::sf::String, int>& data) {
+            const int* twoValue = data.find("two");
+            const int* fourValue = data.find("four");
+            return data.size() == 3 && twoValue != nullptr &&
+                   *twoValue == 12 && fourValue != nullptr &&
+                   *fourValue == 4;
+        }));
+    const ftl::sf::mt::HashMap<ftl::sf::String, int>& constSharedMap =
+        sharedMap;
+    CHECK(constSharedMap.view(
+        [](const ftl::sf::HashMap<ftl::sf::String, int>& data) {
+            return data.size() == 3 && data.contains("four");
+        }));
     sharedMap.clear();
     CHECK(sharedMap.empty());
     CHECK(sharedMap.reserve(64));
@@ -1300,6 +1367,164 @@ void TestMtVectorConcurrency() {
     CHECK(sum == expectedSum);
     CHECK(observedMax.load(std::memory_order_relaxed) <=
           static_cast<ftl::sf::u64>(total));
+}
+
+void TestMtEditViewConcurrency() {
+    {
+        ftl::sf::mt::Locked<int> counter(0);
+        constexpr int kThreads = 4;
+        constexpr int kIterations = 400;
+        const ftl::sf::usize total =
+            static_cast<ftl::sf::usize>(kThreads) *
+            static_cast<ftl::sf::usize>(kIterations);
+        std::atomic<bool> done{false};
+        ftl::mt::Thread observer([&counter, &done] {
+            while (!done.load(std::memory_order_relaxed)) {
+                const int value = counter.view(
+                    [](const int& current) { return current; });
+                CHECK(value >= 0);
+                CHECK(static_cast<ftl::sf::usize>(value) <= total);
+            }
+        });
+        ftl::mt::Thread workers[kThreads];
+        for (int worker = 0; worker < kThreads; ++worker) {
+            workers[worker] = ftl::mt::Thread([&counter] {
+                for (int i = 0; i < kIterations; ++i) {
+                    const int updated = counter.edit([](int& value) {
+                        ++value;
+                        return value;
+                    });
+                    CHECK(updated > 0);
+                }
+            });
+        }
+        for (int worker = 0; worker < kThreads; ++worker) {
+            workers[worker].join();
+        }
+        done.store(true, std::memory_order_relaxed);
+        observer.join();
+        const ftl::sf::usize finalValue = static_cast<ftl::sf::usize>(
+            counter.view([](const int& value) { return value; }));
+        CHECK(finalValue == total);
+        const int incremented = counter.edit([](int& value) {
+            value += 1;
+            return value;
+        });
+        CHECK(incremented == static_cast<int>(total) + 1);
+        CHECK(counter.view([incremented](const int& value) {
+            return value == incremented;
+        }));
+    }
+
+    {
+        ftl::sf::mt::Vector<int> shared;
+        CHECK(shared.push_back(0));
+        constexpr int kThreads = 4;
+        constexpr int kIterations = 300;
+        const ftl::sf::usize total =
+            1 + static_cast<ftl::sf::usize>(kThreads) *
+                    static_cast<ftl::sf::usize>(kIterations);
+        std::atomic<bool> done{false};
+        ftl::mt::Thread observer([&shared, &done] {
+            while (!done.load(std::memory_order_relaxed)) {
+                const ftl::sf::usize count = shared.view(
+                    [](const ftl::sf::Vector<int>& data) {
+                        return data.size();
+                    });
+                CHECK(count <= total);
+            }
+        });
+        ftl::mt::Thread workers[kThreads];
+        for (int worker = 0; worker < kThreads; ++worker) {
+            workers[worker] = ftl::mt::Thread([&shared] {
+                for (int i = 0; i < kIterations; ++i) {
+                    const ftl::sf::usize count = shared.edit(
+                        [i](ftl::sf::Vector<int>& data) {
+                            const bool ok = data.push_back(i);
+                            return ok ? data.size()
+                                      : static_cast<ftl::sf::usize>(0);
+                        });
+                    CHECK(count > 0);
+                }
+            });
+        }
+        for (int worker = 0; worker < kThreads; ++worker) {
+            workers[worker].join();
+        }
+        done.store(true, std::memory_order_relaxed);
+        observer.join();
+        const ftl::sf::usize finalSize = shared.view(
+            [](const ftl::sf::Vector<int>& data) { return data.size(); });
+        CHECK(finalSize == total);
+        CHECK(shared.size() == total);
+        CHECK(shared.edit([](ftl::sf::Vector<int>& data) {
+            const int before = data[0];
+            data[0] = before + 1;
+            return data[0] == before + 1;
+        }));
+        CHECK(shared.view([](const ftl::sf::Vector<int>& data) {
+            return data.size() > 1 && data[0] == 1;
+        }));
+    }
+
+    {
+        ftl::sf::mt::HashMap<int, int> shared;
+        CHECK(shared.insert(0, 0));
+        constexpr int kThreads = 4;
+        constexpr int kIterations = 300;
+        const ftl::sf::usize total =
+            static_cast<ftl::sf::usize>(kThreads) *
+            static_cast<ftl::sf::usize>(kIterations);
+        std::atomic<bool> done{false};
+        ftl::mt::Thread observer([&shared, &done] {
+            while (!done.load(std::memory_order_relaxed)) {
+                const int value = shared.view(
+                    [](const ftl::sf::HashMap<int, int>& data) {
+                        const int* current = data.find(0);
+                        return current != nullptr ? *current : -1;
+                    });
+                CHECK(value >= 0);
+                CHECK(static_cast<ftl::sf::usize>(value) <= total);
+            }
+        });
+        ftl::mt::Thread workers[kThreads];
+        for (int worker = 0; worker < kThreads; ++worker) {
+            workers[worker] = ftl::mt::Thread([&shared] {
+                for (int i = 0; i < kIterations; ++i) {
+                    const int updated = shared.edit(
+                        [](ftl::sf::HashMap<int, int>& data) {
+                            int* current = data.find(0);
+                            if (current == nullptr) {
+                                return -1;
+                            }
+                            *current = *current + 1;
+                            return *current;
+                        });
+                    CHECK(updated > 0);
+                }
+            });
+        }
+        for (int worker = 0; worker < kThreads; ++worker) {
+            workers[worker].join();
+        }
+        done.store(true, std::memory_order_relaxed);
+        observer.join();
+        const int finalValue = shared.view(
+            [](const ftl::sf::HashMap<int, int>& data) {
+                const int* current = data.find(0);
+                return current != nullptr ? *current : -1;
+            });
+        CHECK(static_cast<ftl::sf::usize>(finalValue) == total);
+        CHECK(shared.edit([](ftl::sf::HashMap<int, int>& data) {
+            const bool inserted = data.insert(1, 10);
+            return inserted ? data.size()
+                            : static_cast<ftl::sf::usize>(0);
+        }) == 2);
+        CHECK(shared.view([](const ftl::sf::HashMap<int, int>& data) {
+            const int* added = data.find(1);
+            return data.size() == 2 && added != nullptr && *added == 10;
+        }));
+    }
 }
 
 } // namespace
@@ -1399,6 +1624,7 @@ int main() {
     TestArraySpanOptionalPair();
     TestLockedAndMt();
     TestMtVectorConcurrency();
+    TestMtEditViewConcurrency();
 
     CHECK(Tracked::live == 0);
     if constexpr (ftl::sf::kDebugDiagnostics) {

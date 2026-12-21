@@ -22,6 +22,21 @@
 #include "traits.hpp"
 #include "utility.hpp"
 
+#if defined(__GNUC__) || defined(__clang__)
+#define FTL_SF_STRING_NOINLINE __attribute__((noinline))
+#define FTL_SF_STRING_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define FTL_SF_STRING_NOINLINE
+#define FTL_SF_STRING_ALWAYS_INLINE inline
+#endif
+
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+#  define FTL_SF_STRING_INLINE_WORDS 1
+#else
+#  define FTL_SF_STRING_INLINE_WORDS 0
+#endif
+
 namespace ftl::sf {
 
 class String {
@@ -62,29 +77,30 @@ public:
     String() noexcept { ResetInlineEmpty(); }
 
     String(const char* text) noexcept {
-        ResetInlineEmpty();
-        if (text != nullptr) {
-            (void)Assign(text, ftl::cstr::Len(text));
+        if (text == nullptr) {
+            ResetInlineEmpty();
+            return;
         }
+        InitFromBytes(text, ftl::cstr::Len(text), true);
     }
 
     String(const char* text, usize length) noexcept {
-        ResetInlineEmpty();
-        if (text != nullptr) {
-            (void)Assign(text, length);
-        }
+        InitFromBytes(text, length, false);
     }
 
     String(const String& other) noexcept {
-        ResetInlineEmpty();
-        (void)ReplaceWithCopy(other);
+        if (!other.IsHeap()) {
+            CopyStorage16(Storage_.Inline_, other.Storage_.Inline_);
+            return;
+        }
+        InitCopyFromHeap(other);
     }
 
     String(String&& other) noexcept {
         if (other.IsHeap()) {
             Storage_.Heap_ = other.Storage_.Heap_;
         } else {
-            ftl::mem::Copy(Storage_.Inline_, other.Storage_.Inline_, 16);
+            CopyStorage16(Storage_.Inline_, other.Storage_.Inline_);
         }
         other.ResetInlineEmpty();
     }
@@ -107,7 +123,7 @@ public:
         if (other.IsHeap()) {
             Storage_.Heap_ = other.Storage_.Heap_;
         } else {
-            ftl::mem::Copy(Storage_.Inline_, other.Storage_.Inline_, 16);
+            CopyStorage16(Storage_.Inline_, other.Storage_.Inline_);
         }
         other.ResetInlineEmpty();
         return *this;
@@ -126,14 +142,16 @@ public:
         return *this;
     }
 
-    usize size() const noexcept {
+    FTL_SF_STRING_ALWAYS_INLINE usize size() const noexcept {
         if (IsHeap()) {
             return static_cast<usize>(Storage_.Heap_.Size);
         }
         return InlineSize();
     }
 
-    usize length() const noexcept { return size(); }
+    FTL_SF_STRING_ALWAYS_INLINE usize length() const noexcept {
+        return size();
+    }
 
     usize capacity() const noexcept {
         if (!IsHeap()) {
@@ -142,15 +160,19 @@ public:
         return GetHeapHeader()->Capacity;
     }
 
-    bool empty() const noexcept { return size() == 0; }
+    FTL_SF_STRING_ALWAYS_INLINE bool empty() const noexcept {
+        return size() == 0;
+    }
 
-    const char* c_str() const noexcept {
+    FTL_SF_STRING_ALWAYS_INLINE const char* c_str() const noexcept {
         return IsHeap() ? Storage_.Heap_.Data : Storage_.Inline_;
     }
 
-    const char* data() const noexcept { return c_str(); }
+    FTL_SF_STRING_ALWAYS_INLINE const char* data() const noexcept {
+        return c_str();
+    }
 
-    char* data() noexcept {
+    FTL_SF_STRING_ALWAYS_INLINE char* data() noexcept {
         return IsHeap() ? Storage_.Heap_.Data : Storage_.Inline_;
     }
 
@@ -159,7 +181,7 @@ public:
             Storage_.Heap_.Size = 0;
             Storage_.Heap_.Data[0] = '\0';
         } else {
-            ftl::mem::Zero(Storage_.Inline_, 16);
+            Zero16(Storage_.Inline_);
         }
     }
 
@@ -178,21 +200,24 @@ public:
         return Reallocate(newCapacity);
     }
 
-    bool push_back(char value) noexcept { return AppendBytes(&value, 1); }
+    FTL_SF_STRING_ALWAYS_INLINE bool push_back(char value) noexcept {
+        return AppendBytes(&value, 1, false);
+    }
 
-    bool append(const char* text) noexcept {
+    FTL_SF_STRING_ALWAYS_INLINE bool append(const char* text) noexcept {
         if (text == nullptr) {
             return false;
         }
-        return AppendBytes(text, ftl::cstr::Len(text));
+        return AppendBytes(text, ftl::cstr::Len(text), true);
     }
 
-    bool append(const char* text, usize length) noexcept {
-        return AppendBytes(text, length);
+    FTL_SF_STRING_ALWAYS_INLINE bool append(const char* text,
+                                            usize length) noexcept {
+        return AppendBytes(text, length, false);
     }
 
-    bool append(const String& other) noexcept {
-        return AppendBytes(other.data(), other.size());
+    FTL_SF_STRING_ALWAYS_INLINE bool append(const String& other) noexcept {
+        return AppendBytes(other.data(), other.size(), !other.IsHeap());
     }
 
     String& operator+=(const char* text) noexcept {
@@ -229,19 +254,48 @@ public:
         return 0;
     }
 
-    bool Equals(const String& other) const noexcept {
-        return Compare(other) == 0;
+    FTL_SF_STRING_ALWAYS_INLINE bool Equals(
+        const String& other) const noexcept {
+        if (IsHeap() || other.IsHeap()) {
+            return EqualsSlow(other);
+        }
+        const u64 lowLeft = ftl::mem::LoadU64(Storage_.Inline_);
+        const u64 lowRight = ftl::mem::LoadU64(other.Storage_.Inline_);
+        if (lowLeft == lowRight) {
+            if (ftl::mem::LoadU64(Storage_.Inline_ + 8) ==
+                ftl::mem::LoadU64(other.Storage_.Inline_ + 8)) {
+                return true;
+            }
+            if (ZeroByteMask(lowLeft) != 0) {
+                return true;
+            }
+            return EqualsInlineBytes(other);
+        }
+        if (ZeroByteMask(lowLeft) == 0 ||
+            ZeroByteMask(lowRight) == 0) {
+            return false;
+        }
+        return EqualsInlineBytes(other);
     }
 
-    bool EqualsCString(const char* text) const noexcept {
+    FTL_SF_STRING_ALWAYS_INLINE bool EqualsCString(
+        const char* text) const noexcept {
         if (text == nullptr) {
             return false;
         }
-        const usize total = size();
-        if (ftl::cstr::Len(text) != total) {
+        if (!IsHeap()) {
+            const char* bytes = Storage_.Inline_;
+            for (usize i = 0; i < kInlineCapacity + 1u; ++i) {
+                if (bytes[i] != text[i]) {
+                    return false;
+                }
+                if (bytes[i] == '\0') {
+                    return true;
+                }
+            }
             return false;
         }
-        return total == 0 || ftl::mem::Compare(data(), text, total) == 0;
+        return EqualsCStringSlow(text);
     }
 
     usize find(char value, usize start = 0) const noexcept {
@@ -303,8 +357,40 @@ public:
         return kInvalidIndex;
     }
 
-    String substr(usize position, usize count = kInvalidIndex) const noexcept {
-        const usize total = size();
+    FTL_SF_STRING_ALWAYS_INLINE String substr(
+        usize position, usize count = kInvalidIndex) const noexcept {
+        if (!IsHeap()) {
+#if FTL_SF_STRING_INLINE_WORDS
+            const u64 low = ftl::mem::LoadU64(Storage_.Inline_);
+            const u64 high = ftl::mem::LoadU64(Storage_.Inline_ + 8);
+            const usize total = InlineSizeFromWords(low, high);
+            if (position > total) {
+                return String();
+            }
+            const usize remaining = total - position;
+            const usize actual = count < remaining ? count : remaining;
+            if (actual == 0) {
+                return String();
+            }
+            return SliceInlineWords(low, high, position, actual);
+#else
+            const usize total = InlineSize();
+            if (position > total) {
+                return String();
+            }
+            const usize remaining = total - position;
+            const usize actual = count < remaining ? count : remaining;
+            if (actual == 0) {
+                return String();
+            }
+            String result;
+            for (usize i = 0; i < actual; ++i) {
+                result.Storage_.Inline_[i] = Storage_.Inline_[position + i];
+            }
+            return result;
+#endif
+        }
+        const usize total = static_cast<usize>(Storage_.Heap_.Size);
         if (position > total) {
             return String();
         }
@@ -313,7 +399,7 @@ public:
         if (actual == 0) {
             return String();
         }
-        return String(data() + position, actual);
+        return String(Storage_.Heap_.Data + position, actual, false);
     }
 
     bool Validate() const noexcept {
@@ -374,18 +460,293 @@ public:
 
 private:
     static constexpr u64 kHeapMagic = 0x5346545354524E47ULL;
+    static constexpr u64 kLowByteMasks[9] = {
+        0ULL,
+        0x00000000000000FFULL,
+        0x000000000000FFFFULL,
+        0x0000000000FFFFFFULL,
+        0x00000000FFFFFFFFULL,
+        0x000000FFFFFFFFFFULL,
+        0x0000FFFFFFFFFFFFULL,
+        0x00FFFFFFFFFFFFFFULL,
+        0xFFFFFFFFFFFFFFFFULL,
+    };
 
-    bool IsHeap() const noexcept {
-        return reinterpret_cast<const unsigned char*>(&Storage_)[kInlineCapacity] != 0;
+    struct InlineWordsTag {};
+
+    String(const char* text, usize length, bool knownNoNul) noexcept {
+        InitFromBytes(text, length, knownNoNul);
     }
 
-    usize InlineSize() const noexcept {
-        const char* bytes = Storage_.Inline_;
-        usize count = 0;
-        while (count < kInlineCapacity && bytes[count] != '\0') {
+    String(u64 low, u64 high, InlineWordsTag) noexcept {
+        ftl::mem::StoreU64(Storage_.Inline_, low);
+        ftl::mem::StoreU64(Storage_.Inline_ + 8, high);
+    }
+
+#if FTL_SF_STRING_INLINE_WORDS
+    FTL_SF_STRING_ALWAYS_INLINE static String SliceInlineWords(
+        u64 low, u64 high, usize position, usize actual) noexcept {
+        const bool upper = position >= 8;
+        const unsigned byteShift =
+            static_cast<unsigned>(position & 7u) * 8u;
+        const u64 selected = upper ? high : low;
+        const u64 other = upper ? 0ULL : high;
+        const u64 carry = other << ((64u - byteShift) & 63u);
+        const u64 carryMask =
+            (upper || byteShift == 0u) ? 0ULL : ~0ULL;
+        u64 outLow = (selected >> byteShift) | (carry & carryMask);
+        u64 outHigh = upper ? 0ULL : (high >> byteShift);
+        if (actual <= 8) {
+            outLow &= kLowByteMasks[actual];
+            outHigh = 0;
+        } else {
+            const unsigned extra = static_cast<unsigned>(actual - 8);
+            outHigh &= kLowByteMasks[extra];
+        }
+        return String(outLow, outHigh, InlineWordsTag{});
+    }
+
+    FTL_SF_STRING_ALWAYS_INLINE static bool InlineTailIsZero(
+        u64 low, u64 high, usize size) noexcept {
+        if (size < 8) {
+            if (high != 0) {
+                return false;
+            }
+            if (size >= 7) {
+                return true;
+            }
+            const unsigned keptBits = static_cast<unsigned>(size + 1) * 8u;
+            return (low >> keptBits) == 0;
+        }
+        if (size >= kInlineCapacity) {
+            return true;
+        }
+        const unsigned keptBits =
+            static_cast<unsigned>(size - 8 + 1) * 8u;
+        return (high >> keptBits) == 0;
+    }
+#endif
+
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Warray-bounds"
+#endif
+    static u32 LoadU32(const void* p) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+        u32 value = 0;
+        __builtin_memcpy(&value, p, sizeof(value));
+        return value;
+#else
+        const u8* b = static_cast<const u8*>(p);
+        return static_cast<u32>(b[0]) |
+               (static_cast<u32>(b[1]) << 8) |
+               (static_cast<u32>(b[2]) << 16) |
+               (static_cast<u32>(b[3]) << 24);
+#endif
+    }
+
+    static void StoreU32(void* p, u32 value) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+        __builtin_memcpy(p, &value, sizeof(value));
+#else
+        u8* b = static_cast<u8*>(p);
+        b[0] = static_cast<u8>(value);
+        b[1] = static_cast<u8>(value >> 8);
+        b[2] = static_cast<u8>(value >> 16);
+        b[3] = static_cast<u8>(value >> 24);
+#endif
+    }
+
+    static u64 ZeroByteMask(u64 value) noexcept {
+        return (value - 0x0101010101010101ULL) & ~value &
+               0x8080808080808080ULL;
+    }
+
+    static u32 ZeroByteMask32(u32 value) noexcept {
+        return (value - 0x01010101u) & ~value & 0x80808080u;
+    }
+
+    static unsigned CountTrailingZeros64(u64 value) noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+        return static_cast<unsigned>(__builtin_ctzll(value));
+#else
+        unsigned count = 0;
+        while ((value & 1u) == 0u) {
+            value >>= 1;
             ++count;
         }
         return count;
+#endif
+    }
+
+    static unsigned ZeroMask16(const char* bytes) noexcept {
+        const u64 low = ftl::mem::LoadU64(bytes);
+        const u64 lowMask = ZeroByteMask(low);
+        if (lowMask != 0) {
+            return CountTrailingZeros64(lowMask) >> 3;
+        }
+        const u64 high = ftl::mem::LoadU64(bytes + 8);
+        const u64 highMask = ZeroByteMask(high);
+        if (highMask == 0) {
+            return static_cast<unsigned>(kInlineCapacity);
+        }
+        return 8u | (CountTrailingZeros64(highMask) >> 3);
+    }
+
+    static void Zero16(char* dst) noexcept {
+        ftl::mem::StoreU64(dst, 0);
+        ftl::mem::StoreU64(dst + 8, 0);
+    }
+
+    static void Copy16(char* dst, const char* src) noexcept {
+        ftl::mem::StoreU64(dst, ftl::mem::LoadU64(src));
+        ftl::mem::StoreU64(dst + 8, ftl::mem::LoadU64(src + 8));
+    }
+
+    static bool ContainsZero(const char* bytes, usize length) noexcept {
+        usize i = 0;
+        for (; i + 8 <= length; i += 8) {
+            if (ZeroByteMask(ftl::mem::LoadU64(bytes + i)) != 0) {
+                return true;
+            }
+        }
+        if (i + 4 <= length) {
+            if (ZeroByteMask32(LoadU32(bytes + i)) != 0) {
+                return true;
+            }
+            i += 4;
+        }
+        for (; i < length; ++i) {
+            if (bytes[i] == '\0') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Exact-length copy for small non-overlapping ranges; reads only [0, count).
+    static void CopyBytesSmall(char* dst, const char* src,
+                               usize count) noexcept {
+        if (count >= 8) {
+            ftl::mem::StoreU64(dst, ftl::mem::LoadU64(src));
+            if (count > 8) {
+                ftl::mem::StoreU64(dst + count - 8,
+                                   ftl::mem::LoadU64(src + count - 8));
+            }
+            return;
+        }
+        if (count >= 4) {
+            StoreU32(dst, LoadU32(src));
+            if (count > 4) {
+                StoreU32(dst + count - 4, LoadU32(src + count - 4));
+            }
+            return;
+        }
+        if (count >= 2) {
+            dst[0] = src[0];
+            dst[1] = src[1];
+            if (count == 3) {
+                dst[2] = src[2];
+            }
+            return;
+        }
+        if (count == 1) {
+            dst[0] = src[0];
+        }
+    }
+
+    static void CopyStorage16(char* dst, const char* src) noexcept {
+        Copy16(dst, src);
+    }
+
+    // Reads only count bytes (0..8) and packs them little-endian with zero tail.
+    FTL_SF_STRING_ALWAYS_INLINE static u64 LoadBytesPadded(
+        const char* bytes, usize count) noexcept {
+        if (count >= 4) {
+            u64 result = static_cast<u64>(LoadU32(bytes));
+            if (count > 4) {
+                const u32 tail = LoadU32(bytes + count - 4);
+                const unsigned shift =
+                    (8u - static_cast<unsigned>(count)) * 8u;
+                result |= (static_cast<u64>(tail) >> shift) << 32;
+            }
+            return result;
+        }
+        if (count >= 2) {
+            u64 result =
+                static_cast<u64>(static_cast<u8>(bytes[0])) |
+                (static_cast<u64>(static_cast<u8>(bytes[1])) << 8);
+            if (count == 3) {
+                result |= static_cast<u64>(
+                              static_cast<u8>(bytes[2])) << 16;
+            }
+            return result;
+        }
+        if (count == 1) {
+            return static_cast<u64>(static_cast<u8>(bytes[0]));
+        }
+        return 0;
+    }
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
+    FTL_SF_STRING_ALWAYS_INLINE void StoreInline(const char* text,
+                                                usize length) noexcept {
+#if FTL_SF_STRING_INLINE_WORDS
+        u64 low = 0;
+        u64 high = 0;
+        if (length <= 8) {
+            low = LoadBytesPadded(text, length);
+        } else {
+            low = ftl::mem::LoadU64(text);
+            const unsigned remaining =
+                static_cast<unsigned>(length - 8);
+            const u64 tail =
+                ftl::mem::LoadU64(text + length - 8);
+            high = tail >> ((8u - remaining) * 8u);
+        }
+        ftl::mem::StoreU64(Storage_.Inline_, low);
+        ftl::mem::StoreU64(Storage_.Inline_ + 8, high);
+#else
+        for (usize i = 0; i < length; ++i) {
+            Storage_.Inline_[i] = text[i];
+        }
+        for (usize i = length; i <= kInlineCapacity; ++i) {
+            Storage_.Inline_[i] = '\0';
+        }
+#endif
+    }
+
+    FTL_SF_STRING_ALWAYS_INLINE bool IsHeap() const noexcept {
+        return reinterpret_cast<const unsigned char*>(&Storage_)[kInlineCapacity] != 0;
+    }
+
+    FTL_SF_STRING_ALWAYS_INLINE static usize InlineSizeFromWords(
+        u64 low, u64 high) noexcept {
+        const u64 lowMask = ZeroByteMask(low);
+        if (lowMask != 0) {
+            return static_cast<usize>(CountTrailingZeros64(lowMask)) >> 3;
+        }
+        const u64 highMask = ZeroByteMask(high);
+        if (highMask == 0) {
+            return kInlineCapacity;
+        }
+        return 8u + (static_cast<usize>(CountTrailingZeros64(highMask)) >> 3);
+    }
+
+    FTL_SF_STRING_ALWAYS_INLINE usize InlineSize() const noexcept {
+#if FTL_SF_STRING_INLINE_WORDS
+        return InlineSizeFromWords(ftl::mem::LoadU64(Storage_.Inline_),
+                                   ftl::mem::LoadU64(Storage_.Inline_ + 8));
+#else
+        for (usize i = 0; i <= kInlineCapacity; ++i) {
+            if (Storage_.Inline_[i] == '\0') {
+                return i;
+            }
+        }
+        return kInlineCapacity;
+#endif
     }
 
     const HeapHeader* GetHeapHeader() const noexcept {
@@ -395,7 +756,7 @@ private:
     }
 
     void ResetInlineEmpty() noexcept {
-        ftl::mem::Zero(Storage_.Inline_, 16);
+        Zero16(Storage_.Inline_);
     }
 
     void SetHeap(char* heapData, usize length) noexcept {
@@ -406,6 +767,55 @@ private:
         Storage_.Heap_ = fields;
     }
 
+    FTL_SF_STRING_NOINLINE void InitCopyFromHeap(
+        const String& other) noexcept {
+        const usize length = other.size();
+        char* newData = nullptr;
+        if (!AllocHeapBlock(other.capacity(), &newData)) {
+            ResetInlineEmpty();
+            return;
+        }
+        if (length != 0) {
+            ftl::mem::Copy(newData, other.data(), length);
+        }
+        newData[length] = '\0';
+        SetHeap(newData, length);
+    }
+
+    FTL_SF_STRING_NOINLINE bool EqualsSlow(
+        const String& other) const noexcept {
+        const usize leftSize = size();
+        if (leftSize != other.size()) {
+            return false;
+        }
+        return leftSize == 0 ||
+               ftl::mem::Equal(data(), other.data(), leftSize);
+    }
+
+    FTL_SF_STRING_NOINLINE bool EqualsInlineBytes(
+        const String& other) const noexcept {
+        const char* left = Storage_.Inline_;
+        const char* right = other.Storage_.Inline_;
+        for (usize i = 0; i < kInlineCapacity; ++i) {
+            if (left[i] != right[i]) {
+                return false;
+            }
+            if (left[i] == '\0') {
+                return true;
+            }
+        }
+        return true;
+    }
+
+    FTL_SF_STRING_NOINLINE bool EqualsCStringSlow(
+        const char* text) const noexcept {
+        const usize total = size();
+        if (ftl::cstr::Len(text) != total) {
+            return false;
+        }
+        return total == 0 || ftl::mem::Compare(data(), text, total) == 0;
+    }
+
     // Replaces this with a copy; false leaves the destination unchanged on OOM.
     // Заменяет строку копией; false оставляет получатель неизменным при OOM.
     bool ReplaceWithCopy(const String& other) noexcept {
@@ -413,7 +823,7 @@ private:
             if (IsHeap()) {
                 FreeHeapStorage(Storage_.Heap_.Data);
             }
-            ftl::mem::Copy(Storage_.Inline_, other.Storage_.Inline_, 16);
+            CopyStorage16(Storage_.Inline_, other.Storage_.Inline_);
             return true;
         }
         const usize length = other.size();
@@ -492,35 +902,44 @@ private:
         FreeBytes(static_cast<void*>(raw));
     }
 
-    bool Assign(const char* text, usize length) noexcept {
-        if (length == 0 || text == nullptr) {
+    FTL_SF_STRING_ALWAYS_INLINE void InitFromBytes(const char* text,
+                                                   usize length,
+                                                   bool knownNoNul) noexcept {
+        if (text == nullptr) {
             ResetInlineEmpty();
-            return true;
+            return;
+        }
+        if (length <= kInlineCapacity &&
+            (knownNoNul || !ContainsZero(text, length))) {
+            StoreInline(text, length);
+            return;
+        }
+        InitFromBytesSlow(text, length);
+    }
+
+    FTL_SF_STRING_NOINLINE void InitFromBytesSlow(const char* text,
+                                                  usize length) noexcept {
+        if (text == nullptr || length == 0) {
+            ResetInlineEmpty();
+            return;
         }
         if (length > static_cast<usize>(kMaxHeapSize)) {
             ReportOverflow(FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
                            FTL_CONTRACT_COLUMN,
                            "String size overflow.",
                            "Переполнение размера String.");
-            return false;
-        }
-        const bool hasNul = ftl::mem::FindByte(text, 0, length) != nullptr;
-        if (!hasNul && length <= kInlineCapacity) {
             ResetInlineEmpty();
-            ftl::mem::Copy(Storage_.Inline_, text, length);
-            Storage_.Inline_[length] = '\0';
-            Storage_.Inline_[kInlineCapacity] = '\0';
-            return true;
+            return;
         }
-        const usize heapCapacity = length < 16 ? 16 : length;
+        const usize heapCapacity = length < 16 ? 16u : length;
         char* newData = nullptr;
         if (!AllocHeapBlock(heapCapacity, &newData)) {
-            return false;
+            ResetInlineEmpty();
+            return;
         }
         ftl::mem::Copy(newData, text, length);
         newData[length] = '\0';
         SetHeap(newData, length);
-        return true;
     }
 
     usize GrowCapacity(usize required) const noexcept {
@@ -585,14 +1004,94 @@ private:
         return Reallocate(newCapacity);
     }
 
-    bool AppendBytes(const char* bytes, usize length) noexcept {
+    FTL_SF_STRING_ALWAYS_INLINE bool AppendBytes(const char* bytes,
+                                                usize length,
+                                                bool knownNoNul) noexcept {
         if (length == 0) {
             return true;
         }
         if (bytes == nullptr) {
             return false;
         }
-        const usize oldSize = size();
+#if FTL_SF_STRING_INLINE_WORDS
+        if (!IsHeap()) {
+            if (length <= 8) {
+                const u64 chunk = LoadBytesPadded(bytes, length);
+                if (!knownNoNul) {
+                    if ((ZeroByteMask(chunk) & kLowByteMasks[length]) != 0) {
+                        return AppendBytesSlow(bytes, length, knownNoNul);
+                    }
+                }
+                const u64 low = ftl::mem::LoadU64(Storage_.Inline_);
+                const u64 high = ftl::mem::LoadU64(Storage_.Inline_ + 8);
+                const usize oldSize = InlineSizeFromWords(low, high);
+                if (oldSize <= kInlineCapacity - length &&
+                    InlineTailIsZero(low, high, oldSize)) {
+                    u64 newLow = low;
+                    u64 newHigh = high;
+                    if (oldSize == 0) {
+                        newLow = chunk;
+                        newHigh = 0;
+                    } else if (oldSize < 8) {
+                        const unsigned shift =
+                            static_cast<unsigned>(oldSize) * 8u;
+                        newLow = low | (chunk << shift);
+                        newHigh = chunk >> (64u - shift);
+                    } else if (oldSize == 8) {
+                        newLow = low;
+                        newHigh = chunk;
+                    } else {
+                        const unsigned shift =
+                            static_cast<unsigned>(oldSize - 8u) * 8u;
+                        newLow = low;
+                        newHigh = high | (chunk << shift);
+                    }
+                    ftl::mem::StoreU64(Storage_.Inline_, newLow);
+                    ftl::mem::StoreU64(Storage_.Inline_ + 8, newHigh);
+                    return true;
+                }
+            } else if (length <= kInlineCapacity) {
+                const u64 chunkLow = ftl::mem::LoadU64(bytes);
+                const u64 tail =
+                    ftl::mem::LoadU64(bytes + length - 8u);
+                const unsigned tailShift =
+                    (16u - static_cast<unsigned>(length)) * 8u;
+                const u64 chunkHigh = tail >> tailShift;
+                if (!knownNoNul) {
+                    if (ZeroByteMask(chunkLow) != 0 ||
+                        (ZeroByteMask(chunkHigh) &
+                         kLowByteMasks[length - 8u]) != 0) {
+                        return AppendBytesSlow(bytes, length, knownNoNul);
+                    }
+                }
+                const u64 low = ftl::mem::LoadU64(Storage_.Inline_);
+                const u64 high = ftl::mem::LoadU64(Storage_.Inline_ + 8);
+                const usize oldSize = InlineSizeFromWords(low, high);
+                if (oldSize <= kInlineCapacity - length &&
+                    InlineTailIsZero(low, high, oldSize)) {
+                    const unsigned shift =
+                        static_cast<unsigned>(oldSize) * 8u;
+                    const u64 carryLow =
+                        oldSize == 0 ? 0ULL : (chunkLow >> (64u - shift));
+                    const u64 newLow = low | (chunkLow << shift);
+                    const u64 newHigh = carryLow | (chunkHigh << shift);
+                    ftl::mem::StoreU64(Storage_.Inline_, newLow);
+                    ftl::mem::StoreU64(Storage_.Inline_ + 8, newHigh);
+                    return true;
+                }
+            }
+        }
+#endif
+        return AppendBytesSlow(bytes, length, knownNoNul);
+    }
+
+    FTL_SF_STRING_NOINLINE bool AppendBytesSlow(const char* bytes,
+                                                usize length,
+                                                bool knownNoNul) noexcept {
+        const bool wasHeap = IsHeap();
+        const usize oldSize = wasHeap
+                                  ? static_cast<usize>(Storage_.Heap_.Size)
+                                  : InlineSize();
         if (length > static_cast<usize>(kMaxHeapSize) - oldSize) {
             ReportOverflow(FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
                            FTL_CONTRACT_COLUMN,
@@ -600,8 +1099,13 @@ private:
                            "Переполнение размера при append у String.");
             return false;
         }
-        const bool hasNul = ftl::mem::FindByte(bytes, 0, length) != nullptr;
-        const char* current = c_str();
+        const usize required = oldSize + length;
+        bool hasNul = false;
+        if (!wasHeap && required <= kInlineCapacity) {
+            hasNul = knownNoNul ? false : ContainsZero(bytes, length);
+        }
+        const char* current =
+            wasHeap ? Storage_.Heap_.Data : Storage_.Inline_;
         bool aliased = false;
         usize sourceOffset = 0;
         const uptr beginAddress = reinterpret_cast<uptr>(current);
@@ -615,7 +1119,6 @@ private:
                 sourceOffset = offset;
             }
         }
-        const usize required = oldSize + length;
         const bool forceHeap = hasNul || required > kInlineCapacity;
         if (!EnsureCapacityInternal(required, forceHeap)) {
             return false;
@@ -633,6 +1136,10 @@ private:
             }
             ftl::mem::Move(Storage_.Inline_ + oldSize, source, length);
             Storage_.Inline_[required] = '\0';
+            const usize tailCount = static_cast<usize>(16) - required - 1;
+            if (tailCount != 0) {
+                ftl::mem::Zero(Storage_.Inline_ + required + 1, tailCount);
+            }
         }
         return true;
     }
@@ -641,7 +1148,6 @@ private:
         if (IsHeap()) {
             FreeHeapStorage(Storage_.Heap_.Data);
         }
-        ResetInlineEmpty();
     }
 
     Storage Storage_;
@@ -808,6 +1314,16 @@ public:
     }
 
     template <typename Fn>
+    decltype(auto) edit(Fn&& fn) noexcept {
+        return WithLock(ftl::Forward<Fn>(fn));
+    }
+
+    template <typename Fn>
+    decltype(auto) view(Fn&& fn) const noexcept {
+        return WithLock(ftl::Forward<Fn>(fn));
+    }
+
+    template <typename Fn>
     bool TryWithLock(Fn&& fn) noexcept {
         if (!Mutex_.try_lock()) {
             return false;
@@ -876,3 +1392,7 @@ using string = String;
 }
 
 } // namespace ftl::sf
+
+#undef FTL_SF_STRING_NOINLINE
+#undef FTL_SF_STRING_ALWAYS_INLINE
+#undef FTL_SF_STRING_INLINE_WORDS

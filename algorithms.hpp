@@ -18,6 +18,8 @@
 //   - StableSort требует scratch на count элементов; при нехватке scratch
 //     используется стабильная сортировка вставками на месте.
 
+#include "traits.hpp"
+
 namespace ftl {
 
 namespace algo_detail {
@@ -287,6 +289,347 @@ constexpr T* UpperBoundImpl(T* first, SizeType count, const T& value, Compare& c
     return first + lo;
 }
 
+// ---------------------------------------------------------------------------
+// Integral radix fast path / быстрый путь целочисленной сортировки
+// ---------------------------------------------------------------------------
+
+template <SizeType Size>
+struct UnsignedKeyBySize;
+template <>
+struct UnsignedKeyBySize<1> {
+    using Type = unsigned char;
+};
+template <>
+struct UnsignedKeyBySize<2> {
+    using Type = unsigned short;
+};
+template <>
+struct UnsignedKeyBySize<4> {
+    using Type = unsigned int;
+};
+template <>
+struct UnsignedKeyBySize<8> {
+    using Type = unsigned long long;
+};
+
+template <typename T>
+struct RadixKeyTraits {
+    using Key = typename UnsignedKeyBySize<sizeof(T)>::Type;
+    static constexpr unsigned kWidth = static_cast<unsigned>(sizeof(Key)) * 8u;
+    static constexpr Key kSignBit =
+        static_cast<Key>(static_cast<Key>(1) << (kWidth - 1u));
+
+    static inline Key Map(T value) {
+        Key raw = static_cast<Key>(value);
+        if constexpr (ftl::IsSignedV<T>) {
+            raw ^= kSignBit;
+        }
+        return raw;
+    }
+};
+
+inline unsigned RadixBitLength32(unsigned value) {
+#if defined(__GNUC__) || defined(__clang__)
+    return value == 0 ? 0u : 32u - static_cast<unsigned>(__builtin_clz(value));
+#else
+    unsigned bits = 0;
+    while (value != 0) {
+        value >>= 1;
+        ++bits;
+    }
+    return bits;
+#endif
+}
+
+inline unsigned RadixBitLength64(unsigned long long value) {
+#if defined(__GNUC__) || defined(__clang__)
+    return value == 0 ? 0u : 64u - static_cast<unsigned>(__builtin_clzll(value));
+#else
+    unsigned bits = 0;
+    while (value != 0) {
+        value >>= 1;
+        ++bits;
+    }
+    return bits;
+#endif
+}
+
+template <typename Key>
+inline unsigned RadixKeyBitLength(Key value) {
+    if constexpr (sizeof(Key) <= 4) {
+        return RadixBitLength32(static_cast<unsigned>(value));
+    } else {
+        return RadixBitLength64(static_cast<unsigned long long>(value));
+    }
+}
+
+template <typename Key>
+inline unsigned RadixDigit(Key key, unsigned shift, unsigned mask) {
+    return static_cast<unsigned>((key >> shift) & static_cast<Key>(mask));
+}
+
+template <typename T>
+inline void RadixCompareSwap(T& a, T& b) {
+    const T left = a;
+    const T right = b;
+    const bool ordered = left < right;
+    a = ordered ? left : right;
+    b = ordered ? right : left;
+}
+
+template <typename T>
+inline void RadixSortSmall(T* data, SizeType count) {
+    switch (count) {
+    case 2:
+        RadixCompareSwap(data[0], data[1]);
+        break;
+    case 3:
+        RadixCompareSwap(data[0], data[1]);
+        RadixCompareSwap(data[1], data[2]);
+        RadixCompareSwap(data[0], data[1]);
+        break;
+    case 4:
+        RadixCompareSwap(data[0], data[1]);
+        RadixCompareSwap(data[2], data[3]);
+        RadixCompareSwap(data[0], data[2]);
+        RadixCompareSwap(data[1], data[3]);
+        RadixCompareSwap(data[1], data[2]);
+        break;
+    case 5:
+        RadixCompareSwap(data[0], data[1]);
+        RadixCompareSwap(data[3], data[4]);
+        RadixCompareSwap(data[2], data[4]);
+        RadixCompareSwap(data[2], data[3]);
+        RadixCompareSwap(data[1], data[4]);
+        RadixCompareSwap(data[0], data[3]);
+        RadixCompareSwap(data[0], data[2]);
+        RadixCompareSwap(data[1], data[3]);
+        RadixCompareSwap(data[1], data[2]);
+        break;
+    case 6:
+        RadixCompareSwap(data[1], data[2]);
+        RadixCompareSwap(data[4], data[5]);
+        RadixCompareSwap(data[0], data[2]);
+        RadixCompareSwap(data[3], data[5]);
+        RadixCompareSwap(data[0], data[1]);
+        RadixCompareSwap(data[3], data[4]);
+        RadixCompareSwap(data[2], data[5]);
+        RadixCompareSwap(data[0], data[3]);
+        RadixCompareSwap(data[1], data[4]);
+        RadixCompareSwap(data[2], data[4]);
+        RadixCompareSwap(data[1], data[3]);
+        RadixCompareSwap(data[2], data[3]);
+        break;
+    case 7:
+        RadixCompareSwap(data[1], data[2]);
+        RadixCompareSwap(data[3], data[4]);
+        RadixCompareSwap(data[5], data[6]);
+        RadixCompareSwap(data[0], data[2]);
+        RadixCompareSwap(data[3], data[5]);
+        RadixCompareSwap(data[4], data[6]);
+        RadixCompareSwap(data[0], data[1]);
+        RadixCompareSwap(data[4], data[5]);
+        RadixCompareSwap(data[2], data[6]);
+        RadixCompareSwap(data[0], data[4]);
+        RadixCompareSwap(data[1], data[5]);
+        RadixCompareSwap(data[0], data[3]);
+        RadixCompareSwap(data[2], data[5]);
+        RadixCompareSwap(data[1], data[3]);
+        RadixCompareSwap(data[2], data[4]);
+        RadixCompareSwap(data[2], data[3]);
+        break;
+    case 8:
+        RadixCompareSwap(data[0], data[2]);
+        RadixCompareSwap(data[1], data[3]);
+        RadixCompareSwap(data[4], data[6]);
+        RadixCompareSwap(data[5], data[7]);
+        RadixCompareSwap(data[0], data[4]);
+        RadixCompareSwap(data[1], data[5]);
+        RadixCompareSwap(data[2], data[6]);
+        RadixCompareSwap(data[3], data[7]);
+        RadixCompareSwap(data[0], data[1]);
+        RadixCompareSwap(data[2], data[3]);
+        RadixCompareSwap(data[4], data[5]);
+        RadixCompareSwap(data[6], data[7]);
+        RadixCompareSwap(data[2], data[4]);
+        RadixCompareSwap(data[3], data[5]);
+        RadixCompareSwap(data[1], data[4]);
+        RadixCompareSwap(data[3], data[6]);
+        RadixCompareSwap(data[1], data[2]);
+        RadixCompareSwap(data[3], data[4]);
+        RadixCompareSwap(data[5], data[6]);
+        break;
+    default: {
+        Less compare{};
+        InsertionSortRange(data, 0, count, compare);
+        break;
+    }
+    }
+}
+
+constexpr unsigned kRadixInnerBits = 10;
+constexpr unsigned kRadixSmallTopBits = 12;
+constexpr unsigned kRadixLargeTopBits = 8;
+constexpr unsigned kRadixSmallTopThreshold = 24576;
+constexpr unsigned kRadixInsertionThreshold = 32;
+
+template <typename T, unsigned MaxBuckets, unsigned MaxBits,
+          unsigned NextMaxBuckets, unsigned NextMaxBits>
+inline void RadixSortRange(T* data, unsigned count, unsigned bitsLeft) {
+    using Traits = RadixKeyTraits<T>;
+    using Key = typename Traits::Key;
+
+    while (bitsLeft > 0) {
+        unsigned bits = 1;
+        for (unsigned n = count; n > 4; n >>= 1) {
+            ++bits;
+        }
+        if (bits > MaxBits) {
+            bits = MaxBits;
+        }
+        if (bits > bitsLeft) {
+            bits = bitsLeft;
+        }
+        const unsigned bucketCount = 1u << bits;
+        const unsigned shift = bitsLeft - bits;
+        const unsigned mask = bucketCount - 1u;
+
+        unsigned offsets[MaxBuckets + 1];
+        for (unsigned i = 0; i <= bucketCount; ++i) {
+            offsets[i] = 0;
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            const Key key = Traits::Map(data[i]);
+            ++offsets[RadixDigit(key, shift, mask) + 1u];
+        }
+        bool singleBucket = false;
+        for (unsigned i = 1; i <= bucketCount; ++i) {
+            if (offsets[i] == count) {
+                singleBucket = true;
+                break;
+            }
+            offsets[i] += offsets[i - 1];
+        }
+        if (singleBucket) {
+            if (shift == 0) {
+                return;
+            }
+            bitsLeft = shift;
+            continue;
+        }
+
+        unsigned nextPositions[MaxBuckets];
+        for (unsigned b = 0; b < bucketCount; ++b) {
+            nextPositions[b] = offsets[b];
+        }
+        for (unsigned b = 0; b < bucketCount; ++b) {
+            const unsigned end = offsets[b + 1];
+            while (nextPositions[b] < end) {
+                const unsigned slot = nextPositions[b];
+                T carry = data[slot];
+                unsigned digit = RadixDigit(Traits::Map(carry), shift, mask);
+                if (digit == b) {
+                    ++nextPositions[b];
+                    continue;
+                }
+                while (digit != b) {
+                    const unsigned target = nextPositions[digit];
+                    const T displaced = data[target];
+                    data[target] = carry;
+                    ++nextPositions[digit];
+                    carry = displaced;
+                    digit = RadixDigit(Traits::Map(carry), shift, mask);
+                }
+                data[slot] = carry;
+                ++nextPositions[b];
+            }
+        }
+        if (shift == 0) {
+            return;
+        }
+        for (unsigned b = 0; b < bucketCount; ++b) {
+            const unsigned start = offsets[b];
+            const unsigned end = offsets[b + 1];
+            const unsigned size = end - start;
+            if (size < 2) {
+                continue;
+            }
+            if (size <= kRadixInsertionThreshold) {
+                RadixSortSmall(data + start, size);
+            } else {
+                RadixSortRange<T, NextMaxBuckets, NextMaxBits,
+                               NextMaxBuckets, NextMaxBits>(
+                    data + start, size, shift);
+            }
+        }
+        return;
+    }
+}
+
+template <typename T>
+inline void RadixSortIntegral(T* data, unsigned count) {
+    using Traits = RadixKeyTraits<T>;
+    using Key = typename Traits::Key;
+    if (count < 2) {
+        return;
+    }
+    if (count <= kRadixInsertionThreshold) {
+        RadixSortSmall(data, count);
+        return;
+    }
+    bool nonDecreasing = true;
+    bool nonIncreasing = true;
+    for (unsigned i = 1; i < count; ++i) {
+        if (data[i - 1] < data[i]) {
+            nonIncreasing = false;
+        } else if (data[i - 1] > data[i]) {
+            nonDecreasing = false;
+        }
+        if (!nonDecreasing && !nonIncreasing) {
+            break;
+        }
+    }
+    if (nonDecreasing) {
+        return;
+    }
+    if (nonIncreasing) {
+        unsigned left = 0;
+        unsigned right = count - 1;
+        while (left < right) {
+            SwapValues(data[left], data[right]);
+            ++left;
+            --right;
+        }
+        return;
+    }
+
+    Key minimumKey = Traits::Map(data[0]);
+    Key maximumKey = minimumKey;
+    for (unsigned i = 1; i < count; ++i) {
+        const Key key = Traits::Map(data[i]);
+        if (key < minimumKey) {
+            minimumKey = key;
+        }
+        if (key > maximumKey) {
+            maximumKey = key;
+        }
+    }
+    const unsigned bitsLeft =
+        RadixKeyBitLength(static_cast<Key>(minimumKey ^ maximumKey));
+    if (bitsLeft == 0) {
+        return;
+    }
+    if (count <= kRadixSmallTopThreshold) {
+        RadixSortRange<T, 1u << kRadixSmallTopBits, kRadixSmallTopBits,
+                       1u << kRadixInnerBits, kRadixInnerBits>(
+            data, count, bitsLeft);
+    } else {
+        RadixSortRange<T, 1u << kRadixLargeTopBits, kRadixLargeTopBits,
+                       1u << kRadixInnerBits, kRadixInnerBits>(
+            data, count, bitsLeft);
+    }
+}
+
 } // namespace algo_detail
 
 using AlgoSize = algo_detail::SizeType;
@@ -352,7 +695,8 @@ constexpr void IntroSort(T* data, AlgoSize count) {
     IntroSort(data, count, algo_detail::Less{});
 }
 
-// Default Sort uses IntroSort (O(n log n) worst case, in-place).
+// Default Sort uses radix MSD for integral types and IntroSort otherwise
+// (O(n log n) worst case, in-place).
 template <typename T, typename Compare>
 constexpr void Sort(T* data, AlgoSize count, Compare compare) {
     IntroSort(data, count, compare);
@@ -360,6 +704,16 @@ constexpr void Sort(T* data, AlgoSize count, Compare compare) {
 
 template <typename T>
 constexpr void Sort(T* data, AlgoSize count) {
+    if (data == nullptr || count < 2) {
+        return;
+    }
+    if constexpr (ftl::IsIntegralV<T>) {
+        if (!__builtin_is_constant_evaluated() &&
+            count <= static_cast<AlgoSize>(~0u)) {
+            algo_detail::RadixSortIntegral(data, static_cast<unsigned>(count));
+            return;
+        }
+    }
     IntroSort(data, count, algo_detail::Less{});
 }
 

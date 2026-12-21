@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FTL — Freestanding Template Library · test and report</title>
-<meta name="description" content="FTL community guide (beta v0.1.0-beta): build core ftl_core and optional SF ftl targets with CMake or direct compile, run core/SF tests, audit_core_no_sf.sh, FTL_SAFETY_COMPILE memory+thread passes (41 tests each), SF layer advisor checks, Calculator/Battleship core smoke/bench runs, STRESS_REPORT.md stress/safety matrix, sanitizers and benchmarks, and report bugs with reproducible evidence directly to @kaban2402 on Telegram.">
+<meta name="description" content="FTL community guide (beta v0.2.0-beta): build core ftl_core and optional SF ftl targets with CMake or direct compile, run core/SF tests, audit_core_no_sf.sh, FTL_SAFETY_COMPILE memory+thread passes (42 tests each), SF layer advisor checks, Calculator/Battleship core smoke/bench runs, STRESS_REPORT.md stress/safety matrix, sanitizers and benchmarks, and report bugs with reproducible evidence directly to @kaban2402 on Telegram.">
 <meta name="theme-color" content="#101214">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='2' fill='%23181c20'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='11' font-weight='700' text-anchor='middle' fill='%239ccc65'%3EFTL%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
@@ -15,11 +15,12 @@
   <div class="wrap header-inner">
     <a class="brand" href="index.html" aria-label="FTL">
       <span class="brand-mark">FTL</span>
-      <span class="brand-text"><span class="brand-name">FTL</span><span class="brand-sub" data-i18n="brand.sub">Freestanding Template Library · v0.1.0-beta</span></span>
+      <span class="brand-text"><span class="brand-name">FTL</span><span class="brand-sub" data-i18n="brand.sub">Freestanding Template Library · v0.2.0-beta</span></span>
     </a>
     <nav class="nav" id="primary-nav" aria-label="Primary">
       <a href="index.html" data-nav="index" data-i18n="nav.index">Overview</a>
       <a href="docs.html" data-nav="docs" data-i18n="nav.docs">Docs</a>
+      <a href="learn.html" data-nav="learn" data-i18n="nav.learn">Learn</a>
       <a href="benchmarks.html" data-nav="benchmarks" data-i18n="nav.benchmarks">Benchmarks</a>
       <a href="lab.html" data-nav="lab" data-i18n="nav.lab">3D Lab</a>
       <a href="roadmap.html" data-nav="roadmap" data-i18n="nav.roadmap">Roadmap</a>
@@ -41,9 +42,9 @@
     <div class="wrap">
       <nav class="crumbs" aria-label="Breadcrumb"><a href="index.html" data-i18n="crumbs.ftl">FTL</a><span>/</span><span data-i18n="nav.community">Community</span></nav>
       <h1 class="page-title" data-i18n="community.title">Test it, then challenge the claims</h1>
-      <p class="page-lead" data-i18n="community.lead">FTL is beta (v0.1.0-beta) and experimental in crypto. The site publishes what was measured and what is still unverified; the fastest way to improve it is a reproducible failure, a sanitizer report or a benchmark rerun. Use the checklist below and send evidence directly to @kaban2402 in Telegram.</p>
+      <p class="page-lead" data-i18n="community.lead">FTL is beta (v0.2.0-beta) and experimental in crypto. The site publishes what was measured and what is still unverified; the fastest way to improve it is a reproducible failure, a sanitizer report or a benchmark rerun. Use the checklist below and send evidence directly to @kaban2402 in Telegram.</p>
       <div class="page-meta">
-        <span class="meta-item warn"><span class="dot"></span><span data-i18n="community.meta.alpha">Beta v0.1.0-beta · API may change</span></span>
+        <span class="meta-item warn"><span class="dot"></span><span data-i18n="community.meta.alpha">Beta v0.2.0-beta · API may change</span></span>
         <span class="meta-item warn"><span class="dot"></span><span data-i18n="community.meta.crypto">Crypto unaudited</span></span>
         <span class="meta-item ok"><span class="dot"></span><span data-i18n="community.meta.repro">Reproductions first</span></span>
       </div>
@@ -97,9 +98,9 @@
         <div><p class="eyebrow" data-i18n="community.eyebrow.status">Honest labels</p><h2 class="section-title" data-i18n="community.sec.status">Beta and experimental status</h2></div>
       </div>
       <div class="notice warn">
-        <span class="notice-tag" data-i18n="community.alpha.tag">Beta v0.1.0-beta</span>
+        <span class="notice-tag" data-i18n="community.alpha.tag">Beta v0.2.0-beta</span>
         <div>
-          <p data-i18n="community.alpha.p1">FTL is beta (v0.1.0-beta): two release paths — core ftl.hpp + ftl_core with zero SF overhead and optional ftl_sf.hpp + ftl SF layer as a crutch for prototypes, debugging and stable Release builds where Release SF holds bugs via soft containment for stability — plus the Debug SF layer/namespace advisor and FTL_SAFETY_COMPILE two-pass safety profile. Public APIs may change without compatibility shims while parallel, math, highload/reactor, codec, OS and prototype APIs are stabilized. Functional style and surface are not frozen.</p>
+          <p data-i18n="community.alpha.p1">FTL is beta (v0.2.0-beta): two release paths — core ftl.hpp + ftl_core with zero SF overhead and optional ftl_sf.hpp + ftl SF layer as a crutch for prototypes, debugging and stable Release builds where Release SF holds bugs via soft containment for stability — plus the Debug SF layer/namespace advisor and FTL_SAFETY_COMPILE two-pass safety profile. Public APIs may change without compatibility shims while parallel, math, highload/reactor, codec, OS and prototype APIs are stabilized. Functional style and surface are not frozen.</p>
           <p data-i18n="community.alpha.p2">Experimental crypto has RFC/NIST vector checks and CRYPTO_AUDIT.md but no independent external audit or hardware side-channel proof. It must not be used for production TLS, certificate validation or long-term secret storage.</p>
         </div>
       </div>
@@ -123,12 +124,13 @@
     <div class="footer-grid">
       <div class="footer-brand">
         <span class="brand-mark">FTL</span>
-        <p data-i18n="footer.about">FTL — Freestanding Template Library (v0.1.0-beta): header-first C++20 runtime with two release paths — core ftl.hpp + ftl_core (ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, zero SF checks, contracts or logs) and optional ftl_sf.hpp + ftl SF layer (checked containers, smart pointers, bilingual EN/RU diagnostics, contracts, Scheduler/parallel; Debug fail-fast trap and layer/namespace advisor SF-LAYER-XX, Release SF holds bugs via soft containment for stability so the program stays alive). Includes print/input, conversion/random/time helpers, highload reactor server, algorithms, experimental crypto with 172294-check vector audit, native syscalls, OS wrappers and math. Zero STL/CRT outside Tests. Verified on Linux x86-64 usermode. Repository references: README.md, FOR_LLM.md, CRYPTO_AUDIT.md and STRESS_REPORT.md.</p>
+        <p data-i18n="footer.about">FTL — Freestanding Template Library (v0.2.0-beta): header-first C++20 runtime with two release paths — core ftl.hpp + ftl_core (ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, zero SF checks, contracts or logs) and optional ftl_sf.hpp + ftl SF layer (checked containers, smart pointers, bilingual EN/RU diagnostics, contracts, Scheduler/parallel; Debug fail-fast trap and layer/namespace advisor SF-LAYER-XX, Release SF holds bugs via soft containment for stability so the program stays alive). Includes print/input, conversion/random/time helpers, highload reactor server, algorithms, experimental crypto with 172304-check vector audit, native syscalls, OS wrappers and math. Zero STL/CRT outside Tests. Verified on Linux x86-64 usermode. Repository references: README.md, FOR_LLM.md, CRYPTO_AUDIT.md and STRESS_REPORT.md.</p>
       </div>
       <div class="footer-col">
         <span class="footer-title" data-i18n="footer.manual">Manual</span>
         <a href="index.html" data-i18n="nav.index">Overview</a>
         <a href="docs.html" data-i18n="nav.docs">Docs</a>
+        <a href="learn.html" data-i18n="nav.learn">Learn</a>
         <a href="benchmarks.html" data-i18n="nav.benchmarks">Benchmarks</a>
         <a href="lab.html" data-i18n="nav.lab">3D Lab</a>
       </div>
@@ -140,7 +142,7 @@
       </div>
       <div class="footer-col">
         <span class="footer-title" data-i18n="footer.status">Status</span>
-        <span data-i18n="footer.st1">Beta v0.1.0-beta · C++20 · -fno-exceptions -fno-rtti</span>
+        <span data-i18n="footer.st1">Beta v0.2.0-beta · C++20 · -fno-exceptions -fno-rtti</span>
         <span data-i18n="footer.st2">Verified: Linux x86-64 usermode</span>
         <span data-i18n="footer.st3">Crypto: experimental, unaudited</span>
       </div>

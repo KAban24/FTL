@@ -33,11 +33,13 @@
 #include "random.hpp"
 #include "time.hpp"
 #include "algorithms.hpp"
+#include "core/concurrency.hpp"
 #include "vectorize.hpp"
 #include "entry.hpp"
 
 #include "core/crypto.hpp"
 #include "core/network.hpp"
+#include "core/packet.hpp"
 
 #include "nt.hpp"
 #include "os/os.hpp"

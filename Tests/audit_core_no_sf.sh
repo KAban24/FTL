@@ -10,20 +10,28 @@ FORBIDDEN='^'"$ROOT"'/(config|contract|diagnostics|checks|alloc|ptr|container_ba
 PROBE="$TMPDIR/ftl_core_audit_probe.cpp"
 cat >"$PROBE" <<'EOF'
 #include "ftl.hpp"
+#include "core/concurrency.hpp"
 int main() {
     ftl::vector<int> v;
     v.push_back(42);
     ftl::string s = ftl::conv::ToString(v[0]);
     ftl::hashMap<ftl::string, int> m;
     m.insert(s, 7);
-    ftl::random::Random rng(123u);
+    ftl::rng::Random rng(123u);
     const ftl::Uint32 r = rng.RangeU32(1u, 6u);
+    ftl::random<ftl::Uint16> cords(123u);
+    const ftl::Uint16 cord = cords.gen(0, 100);
+    ftl::mt::Counter<ftl::Uint64> counter(1u);
+    counter.inc();
+    ftl::mt::Flag flag;
+    flag.set(true);
     ftl::time::sleep::nano(100u);
     ftl::net::ByteSpan span;
     (void)span;
     ftl::crypto::Sha256 hash;
     (void)hash;
-    return (m.size() == 1 && r >= 1u && r <= 6u) ? 0 : 1;
+    return (m.size() == 1 && r >= 1u && r <= 6u && cord <= 100 &&
+            counter.get() == 2u && flag.get()) ? 0 : 1;
 }
 EOF
 

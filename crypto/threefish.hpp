@@ -49,6 +49,74 @@ inline u64 ThreefishRotr(u64 value, unsigned shift) noexcept {
     return static_cast<u64>((value >> shift) | (value << (64u - shift)));
 }
 
+template <u8 R0, u8 R1>
+inline void Threefish256EncRound(u64 x[4]) noexcept {
+    x[0] = static_cast<u64>(x[0] + x[1]);
+    x[1] = static_cast<u64>(ThreefishRotl(x[1], R0) ^ x[0]);
+    x[2] = static_cast<u64>(x[2] + x[3]);
+    x[3] = static_cast<u64>(ThreefishRotl(x[3], R1) ^ x[2]);
+    const u64 swap = x[1];
+    x[1] = x[3];
+    x[3] = swap;
+}
+
+template <u8 R0, u8 R1>
+inline void Threefish256DecRound(u64 x[4]) noexcept {
+    const u64 swap = x[1];
+    x[1] = x[3];
+    x[3] = swap;
+    const u64 b0 = ThreefishRotr(static_cast<u64>(x[1] ^ x[0]), R0);
+    x[0] = static_cast<u64>(x[0] - b0);
+    x[1] = b0;
+    const u64 b1 = ThreefishRotr(static_cast<u64>(x[3] ^ x[2]), R1);
+    x[2] = static_cast<u64>(x[2] - b1);
+    x[3] = b1;
+}
+
+template <u8 R0, u8 R1, u8 R2, u8 R3>
+inline void Threefish512EncRound(u64 x[8]) noexcept {
+    x[0] = static_cast<u64>(x[0] + x[1]);
+    x[1] = static_cast<u64>(ThreefishRotl(x[1], R0) ^ x[0]);
+    x[2] = static_cast<u64>(x[2] + x[3]);
+    x[3] = static_cast<u64>(ThreefishRotl(x[3], R1) ^ x[2]);
+    x[4] = static_cast<u64>(x[4] + x[5]);
+    x[5] = static_cast<u64>(ThreefishRotl(x[5], R2) ^ x[4]);
+    x[6] = static_cast<u64>(x[6] + x[7]);
+    x[7] = static_cast<u64>(ThreefishRotl(x[7], R3) ^ x[6]);
+    const u64 cycle = x[0];
+    x[0] = x[2];
+    x[2] = x[4];
+    x[4] = x[6];
+    x[6] = cycle;
+    const u64 swap = x[3];
+    x[3] = x[7];
+    x[7] = swap;
+}
+
+template <u8 R0, u8 R1, u8 R2, u8 R3>
+inline void Threefish512DecRound(u64 x[8]) noexcept {
+    const u64 cycle = x[0];
+    x[0] = x[6];
+    x[6] = x[4];
+    x[4] = x[2];
+    x[2] = cycle;
+    const u64 swap = x[3];
+    x[3] = x[7];
+    x[7] = swap;
+    const u64 b0 = ThreefishRotr(static_cast<u64>(x[1] ^ x[0]), R0);
+    x[0] = static_cast<u64>(x[0] - b0);
+    x[1] = b0;
+    const u64 b1 = ThreefishRotr(static_cast<u64>(x[3] ^ x[2]), R1);
+    x[2] = static_cast<u64>(x[2] - b1);
+    x[3] = b1;
+    const u64 b2 = ThreefishRotr(static_cast<u64>(x[5] ^ x[4]), R2);
+    x[4] = static_cast<u64>(x[4] - b2);
+    x[5] = b2;
+    const u64 b3 = ThreefishRotr(static_cast<u64>(x[7] ^ x[6]), R3);
+    x[6] = static_cast<u64>(x[6] - b3);
+    x[7] = b3;
+}
+
 } // namespace detail
 
 template <usize N>
@@ -88,11 +156,31 @@ public:
             x[i] = detail::CryptoLoadLE64(input + i * 8);
         }
         AddSubkey(x, 0);
-        for (usize round = 0; round < kRounds; ++round) {
-            MixRound(x, round % 8);
-            Permute(x);
-            if ((round % 4) == 3) {
-                AddSubkey(x, round / 4 + 1);
+        if constexpr (N == 4) {
+            for (usize group = 0; group < 9; ++group) {
+                detail::Threefish256EncRound<14, 16>(x);
+                detail::Threefish256EncRound<52, 57>(x);
+                detail::Threefish256EncRound<23, 40>(x);
+                detail::Threefish256EncRound<5, 37>(x);
+                AddSubkey(x, group * 2u + 1u);
+                detail::Threefish256EncRound<25, 33>(x);
+                detail::Threefish256EncRound<46, 12>(x);
+                detail::Threefish256EncRound<58, 22>(x);
+                detail::Threefish256EncRound<32, 32>(x);
+                AddSubkey(x, group * 2u + 2u);
+            }
+        } else {
+            for (usize group = 0; group < 9; ++group) {
+                detail::Threefish512EncRound<46, 36, 19, 37>(x);
+                detail::Threefish512EncRound<33, 27, 14, 42>(x);
+                detail::Threefish512EncRound<17, 49, 36, 39>(x);
+                detail::Threefish512EncRound<44, 9, 54, 56>(x);
+                AddSubkey(x, group * 2u + 1u);
+                detail::Threefish512EncRound<39, 30, 34, 24>(x);
+                detail::Threefish512EncRound<13, 50, 10, 17>(x);
+                detail::Threefish512EncRound<25, 29, 39, 43>(x);
+                detail::Threefish512EncRound<8, 35, 56, 22>(x);
+                AddSubkey(x, group * 2u + 2u);
             }
         }
         for (usize i = 0; i < N; ++i) {
@@ -113,12 +201,33 @@ public:
             x[i] = detail::CryptoLoadLE64(input + i * 8);
         }
         SubtractSubkey(x, kSubkeys - 1);
-        for (usize round = kRounds; round > 0; --round) {
-            usize index = round - 1;
-            InvPermute(x);
-            InvMixRound(x, index % 8);
-            if ((index % 4) == 0) {
-                SubtractSubkey(x, index / 4);
+        if constexpr (N == 4) {
+            for (usize group = 9; group > 0; --group) {
+                const usize g = group - 1;
+                detail::Threefish256DecRound<32, 32>(x);
+                detail::Threefish256DecRound<58, 22>(x);
+                detail::Threefish256DecRound<46, 12>(x);
+                detail::Threefish256DecRound<25, 33>(x);
+                SubtractSubkey(x, g * 2u + 1u);
+                detail::Threefish256DecRound<5, 37>(x);
+                detail::Threefish256DecRound<23, 40>(x);
+                detail::Threefish256DecRound<52, 57>(x);
+                detail::Threefish256DecRound<14, 16>(x);
+                SubtractSubkey(x, g * 2u);
+            }
+        } else {
+            for (usize group = 9; group > 0; --group) {
+                const usize g = group - 1;
+                detail::Threefish512DecRound<8, 35, 56, 22>(x);
+                detail::Threefish512DecRound<25, 29, 39, 43>(x);
+                detail::Threefish512DecRound<13, 50, 10, 17>(x);
+                detail::Threefish512DecRound<39, 30, 34, 24>(x);
+                SubtractSubkey(x, g * 2u + 1u);
+                detail::Threefish512DecRound<44, 9, 54, 56>(x);
+                detail::Threefish512DecRound<17, 49, 36, 39>(x);
+                detail::Threefish512DecRound<33, 27, 14, 42>(x);
+                detail::Threefish512DecRound<46, 36, 19, 37>(x);
+                SubtractSubkey(x, g * 2u);
             }
         }
         for (usize i = 0; i < N; ++i) {
@@ -183,51 +292,6 @@ private:
         for (usize i = 0; i < N; ++i) {
             x[i] = static_cast<u64>(x[i] - subkeys_[s][i]);
         }
-    }
-
-    void MixRound(u64 x[N], usize rotationIndex) const noexcept {
-        for (usize pair = 0; pair < Traits::kPairs; ++pair) {
-            usize a = pair * 2;
-            usize b = a + 1;
-            x[a] = static_cast<u64>(x[a] + x[b]);
-            unsigned shift = Traits::kRotation[rotationIndex][pair];
-            x[b] = static_cast<u64>(
-                detail::ThreefishRotl(x[b], shift) ^ x[a]);
-        }
-    }
-
-    void InvMixRound(u64 x[N], usize rotationIndex) const noexcept {
-        for (usize pair = 0; pair < Traits::kPairs; ++pair) {
-            usize a = pair * 2;
-            usize b = a + 1;
-            unsigned shift = Traits::kRotation[rotationIndex][pair];
-            u64 bValue = detail::ThreefishRotr(
-                static_cast<u64>(x[b] ^ x[a]), shift);
-            x[a] = static_cast<u64>(x[a] - bValue);
-            x[b] = bValue;
-        }
-    }
-
-    void Permute(u64 x[N]) const noexcept {
-        u64 tmp[N];
-        for (usize i = 0; i < N; ++i) {
-            tmp[i] = x[Traits::kPermutation[i]];
-        }
-        for (usize i = 0; i < N; ++i) {
-            x[i] = tmp[i];
-        }
-        detail::CryptoSecureZero(tmp, sizeof(tmp));
-    }
-
-    void InvPermute(u64 x[N]) const noexcept {
-        u64 tmp[N];
-        for (usize i = 0; i < N; ++i) {
-            tmp[Traits::kPermutation[i]] = x[i];
-        }
-        for (usize i = 0; i < N; ++i) {
-            x[i] = tmp[i];
-        }
-        detail::CryptoSecureZero(tmp, sizeof(tmp));
     }
 
     u64 subkeys_[kSubkeys][N];

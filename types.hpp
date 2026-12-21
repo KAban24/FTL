@@ -3,7 +3,34 @@
 // Fundamental FTL types defined from compiler builtins without standard headers.
 // Базовые типы FTL из встроенных типов компилятора без стандартных заголовков.
 
+// CRT-style scalar aliases without including <cstdint>/<cstddef>.
+using int8_t = __INT8_TYPE__;
+using int16_t = __INT16_TYPE__;
+using int32_t = __INT32_TYPE__;
+using int64_t = __INT64_TYPE__;
+using uint8_t = __UINT8_TYPE__;
+using uint16_t = __UINT16_TYPE__;
+using uint32_t = __UINT32_TYPE__;
+using uint64_t = __UINT64_TYPE__;
+using intptr_t = __INTPTR_TYPE__;
+using uintptr_t = __UINTPTR_TYPE__;
+using size_t = __SIZE_TYPE__;
+using ptrdiff_t = __PTRDIFF_TYPE__;
+
 namespace ftl {
+
+using uint8_t = ::uint8_t;
+using uint16_t = ::uint16_t;
+using uint32_t = ::uint32_t;
+using uint64_t = ::uint64_t;
+using int8_t = ::int8_t;
+using int16_t = ::int16_t;
+using int32_t = ::int32_t;
+using int64_t = ::int64_t;
+using intptr_t = ::intptr_t;
+using uintptr_t = ::uintptr_t;
+using size_t = ::size_t;
+using ptrdiff_t = ::ptrdiff_t;
 
 using Uint8 = __UINT8_TYPE__;
 using Uint16 = __UINT16_TYPE__;
@@ -43,6 +70,21 @@ using int8 = Int8;
 using int16 = Int16;
 using int32 = Int32;
 using int64 = Int64;
+
+using u8 = Uint8;
+using u16 = Uint16;
+using u32 = Uint32;
+using u64 = Uint64;
+using i8 = Int8;
+using i16 = Int16;
+using i32 = Int32;
+using i64 = Int64;
+using usize = Size;
+using isize = PtrDiff;
+using uptr = UintPtr;
+using iptr = IntPtr;
+using f32 = float;
+using f64 = double;
 
 using size_t = Size;
 using byte = Byte;

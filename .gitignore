@@ -57,6 +57,11 @@ Thumbs.db
 tmp/
 temp/
 
+# Local agent instructions and project memory (kept out of the public repository)
+AGENTS.md
+PROJECT.md
+docs/PROJECT.md
+
 # Local configuration and secrets
 .env
 .env.*

@@ -14,51 +14,127 @@ namespace ftl::sf {
 
 namespace detail {
 
-inline void AsconRound(u64 x[5], u8 roundConstant) noexcept {
-    x[2] = static_cast<u64>(x[2] ^ static_cast<u64>(roundConstant));
-    x[0] = static_cast<u64>(x[0] ^ x[4]);
-    x[4] = static_cast<u64>(x[4] ^ x[3]);
-    x[2] = static_cast<u64>(x[2] ^ x[1]);
-    u64 t0 = static_cast<u64>(x[0] ^ ((~x[1]) & x[2]));
-    u64 t1 = static_cast<u64>(x[1] ^ ((~x[2]) & x[3]));
-    u64 t2 = static_cast<u64>(x[2] ^ ((~x[3]) & x[4]));
-    u64 t3 = static_cast<u64>(x[3] ^ ((~x[4]) & x[0]));
-    u64 t4 = static_cast<u64>(x[4] ^ ((~x[0]) & x[1]));
-    t1 = static_cast<u64>(t1 ^ t0);
-    t0 = static_cast<u64>(t0 ^ t4);
-    t3 = static_cast<u64>(t3 ^ t2);
-    t2 = static_cast<u64>(~t2);
-    x[0] = static_cast<u64>(t0 ^ CryptoRotr64(t0, 19) ^ CryptoRotr64(t0, 28));
-    x[1] = static_cast<u64>(t1 ^ CryptoRotr64(t1, 61) ^ CryptoRotr64(t1, 39));
-    x[2] = static_cast<u64>(t2 ^ CryptoRotr64(t2, 1) ^ CryptoRotr64(t2, 6));
-    x[3] = static_cast<u64>(t3 ^ CryptoRotr64(t3, 10) ^ CryptoRotr64(t3, 17));
-    x[4] = static_cast<u64>(t4 ^ CryptoRotr64(t4, 7) ^ CryptoRotr64(t4, 41));
+// Full-word helpers compile to single unaligned loads/stores on x86.
+inline u64 AsconLoadLE8(const u8* p) noexcept {
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && \
+    (defined(__GNUC__) || defined(__clang__))
+    u64 value;
+    __builtin_memcpy(&value, p, sizeof(value));
+    return value;
+#else
+    return CryptoLoadLE64(p);
+#endif
 }
 
-inline constexpr u8 kAsconRoundConstants[12] = {
-    0xf0, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5,
-    0x96, 0x87, 0x78, 0x69, 0x5a, 0x4b
-};
-
-inline void AsconP12(u64 x[5]) noexcept {
-    for (usize i = 0; i < 12; ++i) {
-        AsconRound(x, kAsconRoundConstants[i]);
-    }
+inline void AsconStoreLE8(u8* p, u64 value) noexcept {
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && \
+    (defined(__GNUC__) || defined(__clang__))
+    __builtin_memcpy(p, &value, sizeof(value));
+#else
+    CryptoStoreLE64(p, value);
+#endif
 }
 
-inline void AsconP8(u64 x[5]) noexcept {
-    for (usize i = 4; i < 12; ++i) {
-        AsconRound(x, kAsconRoundConstants[i]);
-    }
+inline u64 AsconLoadBE8(const u8* p) noexcept {
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && \
+    (defined(__GNUC__) || defined(__clang__))
+    u64 value;
+    __builtin_memcpy(&value, p, sizeof(value));
+    return static_cast<u64>(__builtin_bswap64(value));
+#else
+    return CryptoLoadBE64(p);
+#endif
 }
 
-inline void AsconP6(u64 x[5]) noexcept {
-    for (usize i = 6; i < 12; ++i) {
-        AsconRound(x, kAsconRoundConstants[i]);
-    }
+inline void AsconStoreBE8(u8* p, u64 value) noexcept {
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && \
+    (defined(__GNUC__) || defined(__clang__))
+    const u64 swapped = static_cast<u64>(__builtin_bswap64(value));
+    __builtin_memcpy(p, &swapped, sizeof(swapped));
+#else
+    CryptoStoreBE64(p, value);
+#endif
 }
+
+#if defined(__GNUC__) || defined(__clang__)
+#  define FTL_ASCON_ALWAYS_INLINE __attribute__((always_inline)) inline
+#else
+#  define FTL_ASCON_ALWAYS_INLINE inline
+#endif
+
+FTL_ASCON_ALWAYS_INLINE void AsconRound(u64 x[5], u8 roundConstant) noexcept {
+    const u64 x0 = static_cast<u64>(x[0] ^ x[4]);
+    const u64 x1 = static_cast<u64>(x[1]);
+    const u64 x2 = static_cast<u64>(x[2] ^ x[1] ^ roundConstant);
+    const u64 x3 = static_cast<u64>(x[3]);
+    const u64 x4 = static_cast<u64>(x[4] ^ x[3]);
+    const u64 t0 = static_cast<u64>(x0 ^ x2 ^ (x1 & x2));
+    const u64 t1 = static_cast<u64>(x1 ^ x3 ^ (x2 & x3));
+    const u64 t2 = static_cast<u64>(x2 ^ x4 ^ (x3 & x4));
+    const u64 t3 = static_cast<u64>(x3 ^ x0 ^ (x4 & x0));
+    const u64 t4 = static_cast<u64>(x4 ^ x1 ^ (x0 & x1));
+    const u64 u0 = static_cast<u64>(t0 ^ t4);
+    const u64 u1 = static_cast<u64>(t1 ^ t0);
+    const u64 u2 = static_cast<u64>(~t2);
+    const u64 u3 = static_cast<u64>(t3 ^ t2);
+    x[0] = static_cast<u64>(u0 ^ CryptoRotr64(u0, 19) ^
+                            CryptoRotr64(u0, 28));
+    x[1] = static_cast<u64>(u1 ^ CryptoRotr64(u1, 61) ^
+                            CryptoRotr64(u1, 39));
+    x[2] = static_cast<u64>(u2 ^ CryptoRotr64(u2, 1) ^
+                            CryptoRotr64(u2, 6));
+    x[3] = static_cast<u64>(u3 ^ CryptoRotr64(u3, 10) ^
+                            CryptoRotr64(u3, 17));
+    x[4] = static_cast<u64>(t4 ^ CryptoRotr64(t4, 7) ^
+                            CryptoRotr64(t4, 41));
+}
+
+// Unrolled permutation rounds keep constants and rotation immediates fixed.
+FTL_ASCON_ALWAYS_INLINE void AsconP12(u64 x[5]) noexcept {
+    AsconRound(x, static_cast<u8>(0xf0));
+    AsconRound(x, static_cast<u8>(0xe1));
+    AsconRound(x, static_cast<u8>(0xd2));
+    AsconRound(x, static_cast<u8>(0xc3));
+    AsconRound(x, static_cast<u8>(0xb4));
+    AsconRound(x, static_cast<u8>(0xa5));
+    AsconRound(x, static_cast<u8>(0x96));
+    AsconRound(x, static_cast<u8>(0x87));
+    AsconRound(x, static_cast<u8>(0x78));
+    AsconRound(x, static_cast<u8>(0x69));
+    AsconRound(x, static_cast<u8>(0x5a));
+    AsconRound(x, static_cast<u8>(0x4b));
+}
+
+FTL_ASCON_ALWAYS_INLINE void AsconP8(u64 x[5]) noexcept {
+    AsconRound(x, static_cast<u8>(0xb4));
+    AsconRound(x, static_cast<u8>(0xa5));
+    AsconRound(x, static_cast<u8>(0x96));
+    AsconRound(x, static_cast<u8>(0x87));
+    AsconRound(x, static_cast<u8>(0x78));
+    AsconRound(x, static_cast<u8>(0x69));
+    AsconRound(x, static_cast<u8>(0x5a));
+    AsconRound(x, static_cast<u8>(0x4b));
+}
+
+FTL_ASCON_ALWAYS_INLINE void AsconP6(u64 x[5]) noexcept {
+    AsconRound(x, static_cast<u8>(0x96));
+    AsconRound(x, static_cast<u8>(0x87));
+    AsconRound(x, static_cast<u8>(0x78));
+    AsconRound(x, static_cast<u8>(0x69));
+    AsconRound(x, static_cast<u8>(0x5a));
+    AsconRound(x, static_cast<u8>(0x4b));
+}
+
+#undef FTL_ASCON_ALWAYS_INLINE
 
 inline u64 AsconLoadLE(const u8* p, usize size) noexcept {
+    if (size == 8) {
+        return AsconLoadLE8(p);
+    }
     u64 value = 0;
     for (usize i = 0; i < size; ++i) {
         value = static_cast<u64>(value | (static_cast<u64>(p[i]) << (i * 8u)));
@@ -67,6 +143,10 @@ inline u64 AsconLoadLE(const u8* p, usize size) noexcept {
 }
 
 inline void AsconStoreLE(u8* p, u64 value, usize size) noexcept {
+    if (size == 8) {
+        AsconStoreLE8(p, value);
+        return;
+    }
     for (usize i = 0; i < size; ++i) {
         p[i] = static_cast<u8>(value >> (i * 8u));
     }
@@ -84,6 +164,9 @@ inline u64 AsconClearLE(u64 value, usize bytes) noexcept {
 }
 
 inline u64 AsconLoadBE(const u8* p, usize size) noexcept {
+    if (size == 8) {
+        return AsconLoadBE8(p);
+    }
     u64 value = 0;
     for (usize i = 0; i < size; ++i) {
         value = static_cast<u64>(value | (static_cast<u64>(p[i])
@@ -93,6 +176,10 @@ inline u64 AsconLoadBE(const u8* p, usize size) noexcept {
 }
 
 inline void AsconStoreBE(u8* p, u64 value, usize size) noexcept {
+    if (size == 8) {
+        AsconStoreBE8(p, value);
+        return;
+    }
     for (usize i = 0; i < size; ++i) {
         p[i] = static_cast<u8>(value >> (56u - i * 8u));
     }
@@ -171,13 +258,13 @@ public:
             return false;
         }
         u64 s[5];
-        u64 k0 = detail::AsconLoadLE(key_, 8);
-        u64 k1 = detail::AsconLoadLE(key_ + 8, 8);
+        u64 k0 = detail::AsconLoadLE8(key_);
+        u64 k1 = detail::AsconLoadLE8(key_ + 8);
         s[0] = detail::AsconAead128Iv;
         s[1] = k0;
         s[2] = k1;
-        s[3] = detail::AsconLoadLE(nonce, 8);
-        s[4] = detail::AsconLoadLE(nonce + 8, 8);
+        s[3] = detail::AsconLoadLE8(nonce);
+        s[4] = detail::AsconLoadLE8(nonce + 8);
         detail::AsconP12(s);
         s[3] = static_cast<u64>(s[3] ^ k0);
         s[4] = static_cast<u64>(s[4] ^ k1);
@@ -186,19 +273,19 @@ public:
         u8* ct = ciphertext;
         usize ptRemain = plaintextLen;
         while (ptRemain >= kRate) {
-            s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE(pt, 8));
-            s[1] = static_cast<u64>(s[1] ^ detail::AsconLoadLE(pt + 8, 8));
-            detail::AsconStoreLE(ct, s[0], 8);
-            detail::AsconStoreLE(ct + 8, s[1], 8);
+            s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE8(pt));
+            s[1] = static_cast<u64>(s[1] ^ detail::AsconLoadLE8(pt + 8));
+            detail::AsconStoreLE8(ct, s[0]);
+            detail::AsconStoreLE8(ct + 8, s[1]);
             detail::AsconP8(s);
             pt += kRate;
             ct += kRate;
             ptRemain -= kRate;
         }
         if (ptRemain >= 8) {
-            s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE(pt, 8));
+            s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE8(pt));
             s[1] = static_cast<u64>(s[1] ^ detail::AsconLoadLE(pt + 8, ptRemain - 8));
-            detail::AsconStoreLE(ct, s[0], 8);
+            detail::AsconStoreLE8(ct, s[0]);
             detail::AsconStoreLE(ct + 8, s[1], ptRemain - 8);
             s[1] = static_cast<u64>(s[1] ^ detail::AsconPadLE(ptRemain - 8));
         } else {
@@ -211,8 +298,8 @@ public:
         detail::AsconP12(s);
         s[3] = static_cast<u64>(s[3] ^ k0);
         s[4] = static_cast<u64>(s[4] ^ k1);
-        detail::AsconStoreLE(tag, s[3], 8);
-        detail::AsconStoreLE(tag + 8, s[4], 8);
+        detail::AsconStoreLE8(tag, s[3]);
+        detail::AsconStoreLE8(tag + 8, s[4]);
         detail::CryptoSecureZero(s, sizeof(s));
         detail::CryptoSecureZero(&k0, sizeof(k0));
         detail::CryptoSecureZero(&k1, sizeof(k1));
@@ -232,22 +319,22 @@ public:
             (ciphertext == nullptr || plaintext == nullptr)) {
             return false;
         }
-        u64 k0 = detail::AsconLoadLE(key_, 8);
-        u64 k1 = detail::AsconLoadLE(key_ + 8, 8);
+        u64 k0 = detail::AsconLoadLE8(key_);
+        u64 k1 = detail::AsconLoadLE8(key_ + 8);
         u64 s[5];
         InitState(s, nonce, k0, k1);
         AbsorbHeader(s, aad, aadLen);
         const u8* ct = ciphertext;
         usize ctRemain = ciphertextLen;
         while (ctRemain >= kRate) {
-            s[0] = detail::AsconLoadLE(ct, 8);
-            s[1] = detail::AsconLoadLE(ct + 8, 8);
+            s[0] = detail::AsconLoadLE8(ct);
+            s[1] = detail::AsconLoadLE8(ct + 8);
             detail::AsconP8(s);
             ct += kRate;
             ctRemain -= kRate;
         }
         if (ctRemain >= 8) {
-            s[0] = detail::AsconLoadLE(ct, 8);
+            s[0] = detail::AsconLoadLE8(ct);
             s[1] = static_cast<u64>(
                 detail::AsconClearLE(s[1], ctRemain - 8) |
                 detail::AsconLoadLE(ct + 8, ctRemain - 8));
@@ -264,8 +351,8 @@ public:
         s[3] = static_cast<u64>(s[3] ^ k0);
         s[4] = static_cast<u64>(s[4] ^ k1);
         u8 expected[16];
-        detail::AsconStoreLE(expected, s[3], 8);
-        detail::AsconStoreLE(expected + 8, s[4], 8);
+        detail::AsconStoreLE8(expected, s[3]);
+        detail::AsconStoreLE8(expected + 8, s[4]);
         bool valid = ConstantTimeEqual(expected, tag, kTagSize);
         detail::CryptoSecureZero(expected, sizeof(expected));
         detail::CryptoSecureZero(s, sizeof(s));
@@ -280,10 +367,10 @@ public:
         ctRemain = ciphertextLen;
         u8* pt = plaintext;
         while (ctRemain >= kRate) {
-            u64 c0 = detail::AsconLoadLE(ct, 8);
-            u64 c1 = detail::AsconLoadLE(ct + 8, 8);
-            detail::AsconStoreLE(pt, static_cast<u64>(s[0] ^ c0), 8);
-            detail::AsconStoreLE(pt + 8, static_cast<u64>(s[1] ^ c1), 8);
+            u64 c0 = detail::AsconLoadLE8(ct);
+            u64 c1 = detail::AsconLoadLE8(ct + 8);
+            detail::AsconStoreLE8(pt, static_cast<u64>(s[0] ^ c0));
+            detail::AsconStoreLE8(pt + 8, static_cast<u64>(s[1] ^ c1));
             s[0] = c0;
             s[1] = c1;
             detail::AsconP8(s);
@@ -292,9 +379,9 @@ public:
             ctRemain -= kRate;
         }
         if (ctRemain >= 8) {
-            u64 c0 = detail::AsconLoadLE(ct, 8);
+            u64 c0 = detail::AsconLoadLE8(ct);
             u64 c1 = detail::AsconLoadLE(ct + 8, ctRemain - 8);
-            detail::AsconStoreLE(pt, static_cast<u64>(s[0] ^ c0), 8);
+            detail::AsconStoreLE8(pt, static_cast<u64>(s[0] ^ c0));
             detail::AsconStoreLE(pt + 8, static_cast<u64>(s[1] ^ c1),
                                  ctRemain - 8);
         } else {
@@ -342,8 +429,8 @@ private:
         s[0] = detail::AsconAead128Iv;
         s[1] = k0;
         s[2] = k1;
-        s[3] = detail::AsconLoadLE(nonce, 8);
-        s[4] = detail::AsconLoadLE(nonce + 8, 8);
+        s[3] = detail::AsconLoadLE8(nonce);
+        s[4] = detail::AsconLoadLE8(nonce + 8);
         detail::AsconP12(s);
         s[3] = static_cast<u64>(s[3] ^ k0);
         s[4] = static_cast<u64>(s[4] ^ k1);
@@ -354,14 +441,14 @@ private:
             const u8* ad = aad;
             usize adRemain = aadLen;
             while (adRemain >= kRate) {
-                s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE(ad, 8));
-                s[1] = static_cast<u64>(s[1] ^ detail::AsconLoadLE(ad + 8, 8));
+                s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE8(ad));
+                s[1] = static_cast<u64>(s[1] ^ detail::AsconLoadLE8(ad + 8));
                 detail::AsconP8(s);
                 ad += kRate;
                 adRemain -= kRate;
             }
             if (adRemain >= 8) {
-                s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE(ad, 8));
+                s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadLE8(ad));
                 s[1] = static_cast<u64>(
                     s[1] ^ detail::AsconLoadLE(ad + 8, adRemain - 8) ^
                     detail::AsconPadLE(adRemain - 8));
@@ -417,16 +504,16 @@ public:
             return false;
         }
         u64 s[5];
-        u64 k0 = detail::AsconLoadBE(key_, 8);
-        u64 k1 = detail::AsconLoadBE(key_ + 8, 8);
+        u64 k0 = detail::AsconLoadBE8(key_);
+        u64 k1 = detail::AsconLoadBE8(key_ + 8);
         InitState(s, nonce, k0, k1);
         AbsorbHeader(s, aad, aadLen);
         const u8* pt = plaintext;
         u8* ct = ciphertext;
         usize ptRemain = plaintextLen;
         while (ptRemain >= kRate) {
-            s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadBE(pt, 8));
-            detail::AsconStoreBE(ct, s[0], 8);
+            s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadBE8(pt));
+            detail::AsconStoreBE8(ct, s[0]);
             detail::AsconP6(s);
             pt += kRate;
             ct += kRate;
@@ -440,8 +527,8 @@ public:
         detail::AsconP12(s);
         s[3] = static_cast<u64>(s[3] ^ k0);
         s[4] = static_cast<u64>(s[4] ^ k1);
-        detail::AsconStoreBE(tag, s[3], 8);
-        detail::AsconStoreBE(tag + 8, s[4], 8);
+        detail::AsconStoreBE8(tag, s[3]);
+        detail::AsconStoreBE8(tag + 8, s[4]);
         detail::CryptoSecureZero(s, sizeof(s));
         detail::CryptoSecureZero(&k0, sizeof(k0));
         detail::CryptoSecureZero(&k1, sizeof(k1));
@@ -461,15 +548,15 @@ public:
             (ciphertext == nullptr || plaintext == nullptr)) {
             return false;
         }
-        u64 k0 = detail::AsconLoadBE(key_, 8);
-        u64 k1 = detail::AsconLoadBE(key_ + 8, 8);
+        u64 k0 = detail::AsconLoadBE8(key_);
+        u64 k1 = detail::AsconLoadBE8(key_ + 8);
         u64 s[5];
         InitState(s, nonce, k0, k1);
         AbsorbHeader(s, aad, aadLen);
         const u8* ct = ciphertext;
         usize ctRemain = ciphertextLen;
         while (ctRemain >= kRate) {
-            s[0] = detail::AsconLoadBE(ct, 8);
+            s[0] = detail::AsconLoadBE8(ct);
             detail::AsconP6(s);
             ct += kRate;
             ctRemain -= kRate;
@@ -484,8 +571,8 @@ public:
         s[3] = static_cast<u64>(s[3] ^ k0);
         s[4] = static_cast<u64>(s[4] ^ k1);
         u8 expected[16];
-        detail::AsconStoreBE(expected, s[3], 8);
-        detail::AsconStoreBE(expected + 8, s[4], 8);
+        detail::AsconStoreBE8(expected, s[3]);
+        detail::AsconStoreBE8(expected + 8, s[4]);
         bool valid = ConstantTimeEqual(expected, tag, kTagSize);
         detail::CryptoSecureZero(expected, sizeof(expected));
         detail::CryptoSecureZero(s, sizeof(s));
@@ -500,8 +587,8 @@ public:
         ctRemain = ciphertextLen;
         u8* pt = plaintext;
         while (ctRemain >= kRate) {
-            u64 c0 = detail::AsconLoadBE(ct, 8);
-            detail::AsconStoreBE(pt, static_cast<u64>(s[0] ^ c0), 8);
+            u64 c0 = detail::AsconLoadBE8(ct);
+            detail::AsconStoreBE8(pt, static_cast<u64>(s[0] ^ c0));
             s[0] = c0;
             detail::AsconP6(s);
             ct += kRate;
@@ -551,8 +638,8 @@ private:
         s[0] = detail::Ascon128V12Iv;
         s[1] = k0;
         s[2] = k1;
-        s[3] = detail::AsconLoadBE(nonce, 8);
-        s[4] = detail::AsconLoadBE(nonce + 8, 8);
+        s[3] = detail::AsconLoadBE8(nonce);
+        s[4] = detail::AsconLoadBE8(nonce + 8);
         detail::AsconP12(s);
         s[3] = static_cast<u64>(s[3] ^ k0);
         s[4] = static_cast<u64>(s[4] ^ k1);
@@ -563,7 +650,7 @@ private:
             const u8* ad = aad;
             usize adRemain = aadLen;
             while (adRemain >= kRate) {
-                s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadBE(ad, 8));
+                s[0] = static_cast<u64>(s[0] ^ detail::AsconLoadBE8(ad));
                 detail::AsconP6(s);
                 ad += kRate;
                 adRemain -= kRate;
@@ -612,14 +699,32 @@ public:
             return false;
         }
         const u8* input = static_cast<const u8*>(data);
-        for (usize i = 0; i < size; ++i) {
-            state_[0] = static_cast<u64>(
-                state_[0] ^ (static_cast<u64>(input[i]) << (pos_ * 8u)));
-            ++pos_;
+        if (pos_ != 0) {
+            while (size != 0 && pos_ != kRate) {
+                state_[0] = static_cast<u64>(
+                    state_[0] ^ (static_cast<u64>(*input) << (pos_ * 8u)));
+                ++input;
+                --size;
+                ++pos_;
+            }
             if (pos_ == kRate) {
                 detail::AsconP12(state_);
                 pos_ = 0;
             }
+        }
+        while (size >= kRate) {
+            state_[0] = static_cast<u64>(
+                state_[0] ^ detail::AsconLoadLE8(input));
+            detail::AsconP12(state_);
+            input += kRate;
+            size -= kRate;
+        }
+        while (size != 0) {
+            state_[0] = static_cast<u64>(
+                state_[0] ^ (static_cast<u64>(*input) << (pos_ * 8u)));
+            ++input;
+            --size;
+            ++pos_;
         }
         return true;
     }
@@ -645,13 +750,26 @@ public:
         if (out == nullptr) {
             return false;
         }
-        for (usize i = 0; i < outLen; ++i) {
+        u8* cursor = out;
+        while (outLen >= kRate && (pos_ == 0 || pos_ == kRate)) {
             if (pos_ == kRate) {
                 detail::AsconP12(state_);
                 pos_ = 0;
             }
-            out[i] = static_cast<u8>(state_[0] >> (pos_ * 8u));
+            detail::AsconStoreLE8(cursor, state_[0]);
+            cursor += kRate;
+            outLen -= kRate;
+            pos_ = kRate;
+        }
+        while (outLen != 0) {
+            if (pos_ == kRate) {
+                detail::AsconP12(state_);
+                pos_ = 0;
+            }
+            *cursor = static_cast<u8>(state_[0] >> (pos_ * 8u));
+            ++cursor;
             ++pos_;
+            --outLen;
         }
         return true;
     }
@@ -710,14 +828,32 @@ public:
             return false;
         }
         const u8* input = static_cast<const u8*>(data);
-        for (usize i = 0; i < size; ++i) {
-            state_[0] = static_cast<u64>(
-                state_[0] ^ (static_cast<u64>(input[i]) << (pos_ * 8u)));
-            ++pos_;
+        if (pos_ != 0) {
+            while (size != 0 && pos_ != kRate) {
+                state_[0] = static_cast<u64>(
+                    state_[0] ^ (static_cast<u64>(*input) << (pos_ * 8u)));
+                ++input;
+                --size;
+                ++pos_;
+            }
             if (pos_ == kRate) {
                 detail::AsconP12(state_);
                 pos_ = 0;
             }
+        }
+        while (size >= kRate) {
+            state_[0] = static_cast<u64>(
+                state_[0] ^ detail::AsconLoadLE8(input));
+            detail::AsconP12(state_);
+            input += kRate;
+            size -= kRate;
+        }
+        while (size != 0) {
+            state_[0] = static_cast<u64>(
+                state_[0] ^ (static_cast<u64>(*input) << (pos_ * 8u)));
+            ++input;
+            --size;
+            ++pos_;
         }
         return true;
     }
@@ -743,13 +879,26 @@ public:
         if (out == nullptr) {
             return false;
         }
-        for (usize i = 0; i < outLen; ++i) {
+        u8* cursor = out;
+        while (outLen >= kRate && (pos_ == 0 || pos_ == kRate)) {
             if (pos_ == kRate) {
                 detail::AsconP12(state_);
                 pos_ = 0;
             }
-            out[i] = static_cast<u8>(state_[0] >> (pos_ * 8u));
+            detail::AsconStoreLE8(cursor, state_[0]);
+            cursor += kRate;
+            outLen -= kRate;
+            pos_ = kRate;
+        }
+        while (outLen != 0) {
+            if (pos_ == kRate) {
+                detail::AsconP12(state_);
+                pos_ = 0;
+            }
+            *cursor = static_cast<u8>(state_[0] >> (pos_ * 8u));
+            ++cursor;
             ++pos_;
+            --outLen;
         }
         return true;
     }

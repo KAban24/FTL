@@ -3066,6 +3066,53 @@ void TestAesBlockCtrGcm() {
                        sizeof(ctLong), tag, recovered));
         CHECK(BytesEqual(recovered, ptLong, sizeof(ptLong)));
     }
+    // AAD aliasing plaintext/ciphertext must give the canonical separate-buffer
+    // tag on hardware and software paths alike.
+    {
+        u8 key[16];
+        u8 nonce[12];
+        u8 original[80];
+        for (usize i = 0; i < sizeof(key); ++i) {
+            key[i] = static_cast<u8>(0x11u + i * 7u);
+        }
+        for (usize i = 0; i < sizeof(nonce); ++i) {
+            nonce[i] = static_cast<u8>(0x31u + i * 5u);
+        }
+        for (usize i = 0; i < sizeof(original); ++i) {
+            original[i] = static_cast<u8>(i * 13u + 0x5Au);
+        }
+        Aes128Gcm gcm;
+        CHECK(gcm.Init(key, sizeof(key)));
+        u8 refCt[80];
+        u8 refTag[16];
+        CHECK(gcm.Seal(nonce, sizeof(nonce), original, sizeof(original),
+                       original, sizeof(original), refCt, refTag));
+        u8 inPlace[80];
+        for (usize i = 0; i < sizeof(original); ++i) {
+            inPlace[i] = original[i];
+        }
+        u8 aliasTag[16];
+        CHECK(gcm.Seal(nonce, sizeof(nonce), inPlace, sizeof(inPlace), inPlace,
+                       sizeof(inPlace), inPlace, aliasTag));
+        CHECK(BytesEqual(inPlace, refCt, sizeof(refCt)));
+        CHECK(BytesEqual(aliasTag, refTag, sizeof(refTag)));
+        u8 openOut[80];
+        for (usize i = 0; i < sizeof(original); ++i) {
+            openOut[i] = original[i];
+        }
+        CHECK(gcm.Open(nonce, sizeof(nonce), openOut, sizeof(openOut), refCt,
+                       sizeof(refCt), refTag, openOut));
+        CHECK(BytesEqual(openOut, original, sizeof(original)));
+        u8 aadOut[80];
+        for (usize i = 0; i < sizeof(original); ++i) {
+            aadOut[i] = original[i];
+        }
+        u8 aliasOutTag[16];
+        CHECK(gcm.Seal(nonce, sizeof(nonce), aadOut, sizeof(aadOut), original,
+                       sizeof(original), aadOut, aliasOutTag));
+        CHECK(BytesEqual(aadOut, refCt, sizeof(refCt)));
+        CHECK(BytesEqual(aliasOutTag, refTag, sizeof(refTag)));
+    }
     // Tamper every tag bit, AAD/cipher/nonce tamper, in-place and unaligned.
     u8 gKey[16];
     HexToBytes("feffe9928665731c6d6a8f9467308308", gKey, sizeof(gKey));

@@ -17,9 +17,12 @@ int main() {
     const bool ok = ftl::conv::TryParse<int>(text.c_str(), &parsed);
     ftl::print("converted:", text.c_str(), "parsed:", parsed, "ok:", ok);
 
-    ftl::random::Random rng(42u);
-    ftl::Uint32 die = rng.RangeU32(1u, 6u);
-    ftl::print("die =", die, "token =", ftl::random::TokenString(16).c_str());
+    ftl::rng::Random engine(42u);
+    uint32_t die = engine.RangeU32(1u, 6u);
+    ftl::random<uint16_t> cords(42u);
+    uint16_t cord = cords.gen(0, 100);
+    ftl::print("die =", die, "cord =", cord, "token =",
+               ftl::rng::TokenString(16).c_str());
 
     ftl::time::sleep::nano(100u);
     ftl::time::sleep::milli(1u);

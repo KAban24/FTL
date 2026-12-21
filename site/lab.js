@@ -81,7 +81,7 @@ function LabScaleSpeed(anchor, threads) {
       { label: T("lab.m.time"), value: timeText, sub: timeSub, cls: "" },
       { label: T("lab.m.buffer"), value: formatBytes(buffer), sub: bufferSub, cls: "" },
       { label: T("lab.m.meta"), value: metaVal, sub: metaSub, cls: hard ? "accent" : "" },
-      { label: T("lab.m.string"), value: "16 B", sub: P("ftl::string / ftl::sf::String vs 32 B std::string · SSO 0.72× current / 0.17× 255 B (earlier 0.67–0.88× / 0.49–0.96×)", "ftl::string / ftl::sf::String против 32 Б std::string · SSO 0.72× текущий / 0.17× 255 Б (ранее 0.67–0.88× / 0.49–0.96×)"), cls: "" },
+      { label: T("lab.m.string"), value: "16 B", sub: P("ftl::string / ftl::sf::String vs 32 B std::string · SSO 3.60× current / 0.43× 255 B (earlier 0.67–0.88× / 0.49–0.96×)", "ftl::string / ftl::sf::String против 32 Б std::string · SSO 3.60× текущий / 0.43× 255 Б (ранее 0.67–0.88× / 0.49–0.96×)"), cls: "" },
       { label: T("lab.m.startup"), value: "0.079 ms", sub: P("p50 0.079 ms · p99 0.099 ms · current run (earlier ~80/95 µs, prior 0.202/0.449 ms)", "p50 0.079 мс · p99 0.099 мс · текущий прогон (ранее ~80/95 µs, прошлый 0.202/0.449 мс)"), cls: "" }
     ];
     grid.innerHTML = tiles.map((tile) =>

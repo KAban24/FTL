@@ -2146,6 +2146,285 @@ struct ServerConfig {
     bool EnableFrameCodec = false;
     u32 MaxFramePayload = detail::kDefaultMaxPayload;
     void* Context = nullptr;
+
+    ServerConfig& address(const Address& value) noexcept {
+        BindAddress = value;
+        return *this;
+    }
+    ServerConfig& port(u16 value) noexcept {
+        Port = value;
+        if (BindAddress.Valid()) {
+            (void)BindAddress.SetPort(value);
+        }
+        return *this;
+    }
+    ServerConfig& workers(u32 value) noexcept {
+        Workers = value;
+        return *this;
+    }
+    ServerConfig& backlog(int value) noexcept {
+        Backlog = value;
+        return *this;
+    }
+    ServerConfig& maxConnections(usize perWorker) noexcept {
+        MaxConnectionsPerWorker = perWorker;
+        return *this;
+    }
+    ServerConfig& bufferBlockSize(usize value) noexcept {
+        BufferBlockSize = value;
+        return *this;
+    }
+    ServerConfig& bufferBlocks(usize value) noexcept {
+        BufferPoolBlocks = value;
+        return *this;
+    }
+    ServerConfig& buffer(usize blockSize, usize blocks) noexcept {
+        BufferBlockSize = blockSize;
+        BufferPoolBlocks = blocks;
+        return *this;
+    }
+    ServerConfig& maxInput(usize value) noexcept {
+        MaxInputBytes = value;
+        return *this;
+    }
+    ServerConfig& maxOutput(usize value) noexcept {
+        MaxOutputBytes = value;
+        return *this;
+    }
+    ServerConfig& headerTimeoutMs(u64 value) noexcept {
+        HeaderTimeoutMs = value;
+        return *this;
+    }
+    ServerConfig& bodyTimeoutMs(u64 value) noexcept {
+        BodyTimeoutMs = value;
+        return *this;
+    }
+    ServerConfig& readTimeoutMs(u64 value) noexcept {
+        ReadTimeoutMs = value;
+        return *this;
+    }
+    ServerConfig& writeTimeoutMs(u64 value) noexcept {
+        WriteTimeoutMs = value;
+        return *this;
+    }
+    ServerConfig& processingTimeoutMs(u64 value) noexcept {
+        ProcessingTimeoutMs = value;
+        return *this;
+    }
+    ServerConfig& idleTimeoutMs(u64 value) noexcept {
+        IdleTimeoutMs = value;
+        return *this;
+    }
+    ServerConfig& slowlorisTimeoutMs(u64 value) noexcept {
+        SlowlorisTimeoutMs = value;
+        return *this;
+    }
+    ServerConfig& keepAlive(u32 maxRequests) noexcept {
+        KeepAliveMaxRequests = maxRequests;
+        return *this;
+    }
+    ServerConfig& reusePort(bool value) noexcept {
+        ReusePort = value;
+        return *this;
+    }
+    ServerConfig& tcpNoDelay(bool value) noexcept {
+        TcpNoDelay = value;
+        return *this;
+    }
+    ServerConfig& frameCodec(bool enable, u32 maxFramePayload = 0) noexcept {
+        EnableFrameCodec = enable;
+        if (maxFramePayload != 0) {
+            MaxFramePayload = maxFramePayload;
+        }
+        return *this;
+    }
+    ServerConfig& maxFramePayload(u32 value) noexcept {
+        MaxFramePayload = value;
+        return *this;
+    }
+    ServerConfig& context(void* value) noexcept {
+        Context = value;
+        return *this;
+    }
+    ServerConfig& listenIpv4(const char* ip, u16 listenPort) noexcept {
+        Address parsed;
+        if (ip != nullptr && ParseIpv4(ip, &parsed, listenPort)) {
+            BindAddress = parsed;
+            Port = listenPort;
+        }
+        return *this;
+    }
+    ServerConfig& listenIpv6(const char* ip, u16 listenPort) noexcept {
+        Address parsed;
+        if (ip != nullptr && ParseIpv6(ip, &parsed, listenPort)) {
+            BindAddress = parsed;
+            Port = listenPort;
+        }
+        return *this;
+    }
+    ServerConfig& apply(const ServerConfig& other) noexcept {
+        if (this != &other) {
+            *this = other;
+        }
+        return *this;
+    }
+    ServerConfig& reset() noexcept {
+        *this = ServerConfig{};
+        return *this;
+    }
+    [[nodiscard]] bool valid() const noexcept {
+        if (Workers > 256u || Backlog <= 0 ||
+            MaxConnectionsPerWorker == 0 ||
+            MaxConnectionsPerWorker > (1u << 20) ||
+            BufferBlockSize < 16) {
+            return false;
+        }
+        if (EnableFrameCodec &&
+            BufferBlockSize <= detail::kFrameHeaderSize) {
+            return false;
+        }
+        usize blocks = BufferPoolBlocks;
+        if (blocks == 0) {
+            const usize base = MaxConnectionsPerWorker;
+            if (base > (static_cast<usize>(-1) - 32u) / 2u) {
+                return false;
+            }
+            blocks = base * 2u + 32u;
+        }
+        if (blocks > 0x7FFFFFFFu ||
+            BufferBlockSize > static_cast<usize>(-1) / blocks) {
+            return false;
+        }
+        return true;
+    }
+};
+
+// Fluent proxy over a ServerConfig owned by a server. The referenced config
+// must outlive the proxy; changes take effect on the next Start().
+class ServerSettings {
+public:
+    ServerSettings() = delete;
+    explicit ServerSettings(ServerConfig& config) noexcept
+        : Config_(&config) {}
+    ServerSettings(const ServerSettings&) = delete;
+    ServerSettings& operator=(const ServerSettings&) = delete;
+
+    ServerSettings& address(const Address& value) noexcept {
+        Config_->address(value);
+        return *this;
+    }
+    ServerSettings& port(u16 value) noexcept {
+        Config_->port(value);
+        return *this;
+    }
+    ServerSettings& workers(u32 value) noexcept {
+        Config_->workers(value);
+        return *this;
+    }
+    ServerSettings& backlog(int value) noexcept {
+        Config_->backlog(value);
+        return *this;
+    }
+    ServerSettings& maxConnections(usize perWorker) noexcept {
+        Config_->maxConnections(perWorker);
+        return *this;
+    }
+    ServerSettings& bufferBlockSize(usize value) noexcept {
+        Config_->bufferBlockSize(value);
+        return *this;
+    }
+    ServerSettings& bufferBlocks(usize value) noexcept {
+        Config_->bufferBlocks(value);
+        return *this;
+    }
+    ServerSettings& buffer(usize blockSize, usize blocks) noexcept {
+        Config_->buffer(blockSize, blocks);
+        return *this;
+    }
+    ServerSettings& maxInput(usize value) noexcept {
+        Config_->maxInput(value);
+        return *this;
+    }
+    ServerSettings& maxOutput(usize value) noexcept {
+        Config_->maxOutput(value);
+        return *this;
+    }
+    ServerSettings& headerTimeoutMs(u64 value) noexcept {
+        Config_->headerTimeoutMs(value);
+        return *this;
+    }
+    ServerSettings& bodyTimeoutMs(u64 value) noexcept {
+        Config_->bodyTimeoutMs(value);
+        return *this;
+    }
+    ServerSettings& readTimeoutMs(u64 value) noexcept {
+        Config_->readTimeoutMs(value);
+        return *this;
+    }
+    ServerSettings& writeTimeoutMs(u64 value) noexcept {
+        Config_->writeTimeoutMs(value);
+        return *this;
+    }
+    ServerSettings& processingTimeoutMs(u64 value) noexcept {
+        Config_->processingTimeoutMs(value);
+        return *this;
+    }
+    ServerSettings& idleTimeoutMs(u64 value) noexcept {
+        Config_->idleTimeoutMs(value);
+        return *this;
+    }
+    ServerSettings& slowlorisTimeoutMs(u64 value) noexcept {
+        Config_->slowlorisTimeoutMs(value);
+        return *this;
+    }
+    ServerSettings& keepAlive(u32 maxRequests) noexcept {
+        Config_->keepAlive(maxRequests);
+        return *this;
+    }
+    ServerSettings& reusePort(bool value) noexcept {
+        Config_->reusePort(value);
+        return *this;
+    }
+    ServerSettings& tcpNoDelay(bool value) noexcept {
+        Config_->tcpNoDelay(value);
+        return *this;
+    }
+    ServerSettings& frameCodec(bool enable, u32 maxFramePayload = 0) noexcept {
+        Config_->frameCodec(enable, maxFramePayload);
+        return *this;
+    }
+    ServerSettings& maxFramePayload(u32 value) noexcept {
+        Config_->maxFramePayload(value);
+        return *this;
+    }
+    ServerSettings& context(void* value) noexcept {
+        Config_->context(value);
+        return *this;
+    }
+    ServerSettings& listenIpv4(const char* ip, u16 listenPort) noexcept {
+        Config_->listenIpv4(ip, listenPort);
+        return *this;
+    }
+    ServerSettings& listenIpv6(const char* ip, u16 listenPort) noexcept {
+        Config_->listenIpv6(ip, listenPort);
+        return *this;
+    }
+    ServerSettings& apply(const ServerConfig& other) noexcept {
+        Config_->apply(other);
+        return *this;
+    }
+    ServerSettings& reset() noexcept {
+        Config_->reset();
+        return *this;
+    }
+    [[nodiscard]] ServerConfig& value() noexcept { return *Config_; }
+    [[nodiscard]] const ServerConfig& value() const noexcept {
+        return *Config_;
+    }
+    [[nodiscard]] bool valid() const noexcept { return Config_->valid(); }
+
+private:
+    ServerConfig* Config_;
 };
 
 struct WorkerStats {
@@ -2490,6 +2769,26 @@ public:
     void SetPhase(ConnectionPhase phase) noexcept;
     void MarkRequestComplete() noexcept;
 
+    bool send(ByteSpan data) noexcept { return Send(data); }
+    bool send(const void* data, usize size) noexcept {
+        return Send(ByteSpan(data, size));
+    }
+    bool sendFrame(u16 type, u8 flags,
+                   ByteSpan payload = ByteSpan()) noexcept {
+        return SendFrame(type, flags, payload);
+    }
+    void close() noexcept { Close(); }
+    void closeAfterWrite(CloseReason reason) noexcept {
+        CloseAfterWrite(reason);
+    }
+    void closeNow(CloseReason reason = CloseReason::LocalClose) noexcept {
+        CloseNow(reason);
+    }
+    [[nodiscard]] u64 id() const noexcept { return Id(); }
+    [[nodiscard]] bool open() const noexcept { return IsOpen(); }
+    [[nodiscard]] bool isOpen() const noexcept { return IsOpen(); }
+    [[nodiscard]] u32 workerId() const noexcept { return WorkerId(); }
+
 private:
     friend class detail::WorkerCore;
     template <typename Handler, typename BackendSpec>
@@ -2563,7 +2862,6 @@ public:
         if (maxConnections == 0 || maxConnections > 0x7FFFFFFFu) {
             return ReactorError::InvalidArgument;
         }
-        MaxConnections_ = static_cast<u32>(maxConnections);
         const usize blockSize = Config_.BufferBlockSize;
         InputLimit_ = Config_.MaxInputBytes == 0 ||
                               Config_.MaxInputBytes > blockSize
@@ -2587,6 +2885,7 @@ public:
             return ReactorError::OutOfMemory;
         }
         Conns_ = static_cast<Connection*>(ConnsRaw_);
+        MaxConnections_ = static_cast<u32>(maxConnections);
         for (usize i = 0; i < maxConnections; ++i) {
             ::new (ftl::Place, Conns_ + i) Connection();
             FreeSlots_[i] = static_cast<u32>(i);
@@ -2631,6 +2930,7 @@ public:
 
     Connection& Conn(u32 slot) noexcept { return Conns_[slot]; }
     const Connection& Conn(u32 slot) const noexcept { return Conns_[slot]; }
+    bool HasConnections() const noexcept { return Conns_ != nullptr; }
     u32 MaxConnections() const noexcept { return MaxConnections_; }
     usize InputLimit() const noexcept { return InputLimit_; }
     bool HasTimeouts() const noexcept {
@@ -4079,6 +4379,9 @@ private:
     }
 
     void CloseAllConnections(CloseReason reason) noexcept {
+        if (!Core_.HasConnections()) {
+            return;
+        }
         for (u32 slot = 0; slot < Core_.MaxConnections(); ++slot) {
             if (Core_.Conn(slot).Active_) {
                 CloseConnection(slot, reason);
@@ -4143,7 +4446,7 @@ public:
     static constexpr u32 kMaxWorkers = 256;
 
     explicit HighloadServer(const ServerConfig& config = ServerConfig()) noexcept
-        : BaseConfig_(config), Config_(config),
+        : BaseConfig_(config), set(BaseConfig_), Config_(config),
           StorageRaw_(nullptr), BoundPort_(0), ActiveBackendName_("unknown"),
           BackendUsingFallback_(false),
           Running_(0), StopRequested_(0) {
@@ -4323,6 +4626,25 @@ public:
         return Backend::Name();
     }
 
+    ReactorError start() noexcept { return Start(); }
+    ReactorError stop() noexcept { return Stop(); }
+    ReactorError shutdown() noexcept { return Shutdown(); }
+    [[nodiscard]] bool running() const noexcept { return IsRunning(); }
+    [[nodiscard]] u16 port() const noexcept { return Port(); }
+    [[nodiscard]] u32 workerCount() const noexcept { return WorkerCount(); }
+    [[nodiscard]] u32 workers() const noexcept { return WorkerCount(); }
+    [[nodiscard]] const ServerConfig& config() const noexcept {
+        return Config();
+    }
+    [[nodiscard]] ServerStats stats() const noexcept { return Stats(); }
+    [[nodiscard]] const char* backendName() const noexcept {
+        return ActiveBackendName();
+    }
+    [[nodiscard]] ReactorError wakeWorker(u32 workerId) noexcept {
+        return WakeWorker(workerId);
+    }
+    [[nodiscard]] ReactorError wakeAll() noexcept { return WakeAll(); }
+
 private:
     static u32 ResolveWorkerCount(u32 requested) noexcept {
         if (requested != 0) {
@@ -4360,14 +4682,14 @@ private:
             }
             Config_.BufferPoolBlocks = base * 2u + 32u;
         }
+        if (Config_.BufferPoolBlocks > 0x7FFFFFFFu ||
+            Config_.BufferBlockSize >
+                static_cast<usize>(-1) / Config_.BufferPoolBlocks) {
+            return ReactorError::InvalidArgument;
+        }
         if (Config_.MaxOutputBytes == 0) {
-            const u64 capacity =
-                static_cast<u64>(Config_.BufferPoolBlocks) *
-                static_cast<u64>(Config_.BufferBlockSize);
             Config_.MaxOutputBytes =
-                capacity > static_cast<u64>(-1)
-                    ? static_cast<usize>(-1)
-                    : static_cast<usize>(capacity);
+                Config_.BufferPoolBlocks * Config_.BufferBlockSize;
         }
         if (Config_.EnableFrameCodec) {
             if (Config_.BufferBlockSize <= detail::kFrameHeaderSize) {
@@ -4457,6 +4779,12 @@ private:
     }
 
     ServerConfig BaseConfig_{};
+
+public:
+    // Fluent settings bound to BaseConfig_; changes apply on the next Start().
+    ServerSettings set;
+
+private:
     ServerConfig Config_{};
     void* StorageRaw_ = nullptr;
     u32 workers_ = 1;
@@ -4471,6 +4799,14 @@ private:
 
 template <typename Backend, typename Handler>
 using ReactorServer = HighloadServer<Handler, Backend>;
+
+template <typename Handler, typename BackendSpec = BestReactorBackend>
+using Server = HighloadServer<Handler, BackendSpec>;
+
+template <typename Handler>
+inline HighloadServer<Handler> makeServer() noexcept {
+    return HighloadServer<Handler>();
+}
 
 } // namespace ftl::net
 

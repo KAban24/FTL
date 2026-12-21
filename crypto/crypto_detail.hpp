@@ -133,17 +133,28 @@ inline void CryptoOptimizationBarrier() noexcept {
 #endif
 }
 
-// Volatile stores prevent dead-store elimination of secret material. The
-// barrier after the loop keeps the writes ordered and observable.
+// Clears secret memory without a CRT memset call. x86 uses a volatile
+// string-store so the write cannot be eliminated; other targets use volatile
+// byte stores. The barrier keeps the writes ordered and observable.
 inline void CryptoSecureZero(void* dst, usize size) noexcept {
     if (dst == nullptr || size == 0) {
         return;
     }
+#if (defined(__x86_64__) || defined(__i386__)) && \
+    (defined(__GNUC__) || defined(__clang__))
+    void* cursor = dst;
+    usize count = size;
+    __asm__ __volatile__("cld; rep stosb"
+                         : "+D"(cursor), "+c"(count)
+                         : "a"(static_cast<unsigned char>(0))
+                         : "memory");
+#else
     volatile u8* p = static_cast<volatile u8*>(dst);
     for (usize i = 0; i < size; ++i) {
         p[i] = 0;
     }
     CryptoOptimizationBarrier();
+#endif
 }
 
 // Streaming accumulator for secret comparisons; poll all bytes, compare once.

@@ -66,19 +66,43 @@ inline constexpr u64 kSha384Iv[8] = {
     0xdb0c2e0d64f98fa7ull, 0x47b5481dbefa4fa4ull
 };
 
+#define FTL_SHA512_ROUND(a, b, c, d, e, f, g, h, message, kindex)              \
+    do {                                                                       \
+        u64 roundBase = static_cast<u64>((h) + (message) + kSha512K[(kindex)]); \
+        u64 sigmaE = static_cast<u64>(CryptoRotr64((e), 14) ^                  \
+                                      CryptoRotr64((e), 18) ^                  \
+                                      CryptoRotr64((e), 41));                  \
+        u64 choose = static_cast<u64>((g) ^ ((e) & ((f) ^ (g))));              \
+        u64 tempA = static_cast<u64>((sigmaE + choose) + roundBase);           \
+        u64 sigmaA = static_cast<u64>(CryptoRotr64((a), 28) ^                  \
+                                      CryptoRotr64((a), 34) ^                  \
+                                      CryptoRotr64((a), 39));                  \
+        u64 majority = static_cast<u64>(((a) & (b)) ^                          \
+                                        (((a) ^ (b)) & (c)));                  \
+        (d) = static_cast<u64>((d) + tempA);                                   \
+        (h) = static_cast<u64>(tempA + (sigmaA + majority));                   \
+    } while (false)
+
+#define FTL_SHA512_SCHED_ROUND(a, b, c, d, e, f, g, h, slot, kbase)            \
+    do {                                                                       \
+        u64 nextWord = static_cast<u64>(                                       \
+            w[(slot)] +                                                        \
+            (CryptoRotr64(w[((slot) + 1) & 15], 1) ^                           \
+             CryptoRotr64(w[((slot) + 1) & 15], 8) ^                           \
+             (w[((slot) + 1) & 15] >> 7)) +                                    \
+            w[((slot) + 9) & 15] +                                             \
+            (CryptoRotr64(w[((slot) + 14) & 15], 19) ^                         \
+             CryptoRotr64(w[((slot) + 14) & 15], 61) ^                         \
+             (w[((slot) + 14) & 15] >> 6)));                                   \
+        w[(slot)] = nextWord;                                                  \
+        FTL_SHA512_ROUND((a), (b), (c), (d), (e), (f), (g), (h), nextWord,     \
+                         (kbase) + (slot));                                    \
+    } while (false)
+
 inline void Sha512ProcessBlock(u64 state[8], const u8* block) noexcept {
-    u64 w[80];
+    u64 w[16];
     for (usize i = 0; i < 16; ++i) {
         w[i] = CryptoLoadBE64(block + i * 8);
-    }
-    for (usize i = 16; i < 80; ++i) {
-        u64 s0 = static_cast<u64>(CryptoRotr64(w[i - 15], 1) ^
-                                  CryptoRotr64(w[i - 15], 8) ^
-                                  (w[i - 15] >> 7));
-        u64 s1 = static_cast<u64>(CryptoRotr64(w[i - 2], 19) ^
-                                  CryptoRotr64(w[i - 2], 61) ^
-                                  (w[i - 2] >> 6));
-        w[i] = static_cast<u64>(w[i - 16] + s0 + w[i - 7] + s1);
     }
     u64 a = state[0];
     u64 b = state[1];
@@ -88,26 +112,43 @@ inline void Sha512ProcessBlock(u64 state[8], const u8* block) noexcept {
     u64 f = state[5];
     u64 g = state[6];
     u64 h = state[7];
-    for (usize i = 0; i < 80; ++i) {
-        u64 s1 = static_cast<u64>(CryptoRotr64(e, 14) ^
-                                  CryptoRotr64(e, 18) ^
-                                  CryptoRotr64(e, 41));
-        u64 ch = static_cast<u64>((e & f) ^ ((~e) & g));
-        u64 temp1 = static_cast<u64>(h + s1 + ch + kSha512K[i] + w[i]);
-        u64 s0 = static_cast<u64>(CryptoRotr64(a, 28) ^
-                                  CryptoRotr64(a, 34) ^
-                                  CryptoRotr64(a, 39));
-        u64 maj = static_cast<u64>((a & b) ^ (a & c) ^ (b & c));
-        u64 temp2 = static_cast<u64>(s0 + maj);
-        h = g;
-        g = f;
-        f = e;
-        e = static_cast<u64>(d + temp1);
-        d = c;
-        c = b;
-        b = a;
-        a = static_cast<u64>(temp1 + temp2);
+
+    FTL_SHA512_ROUND(a, b, c, d, e, f, g, h, w[0], 0);
+    FTL_SHA512_ROUND(h, a, b, c, d, e, f, g, w[1], 1);
+    FTL_SHA512_ROUND(g, h, a, b, c, d, e, f, w[2], 2);
+    FTL_SHA512_ROUND(f, g, h, a, b, c, d, e, w[3], 3);
+    FTL_SHA512_ROUND(e, f, g, h, a, b, c, d, w[4], 4);
+    FTL_SHA512_ROUND(d, e, f, g, h, a, b, c, w[5], 5);
+    FTL_SHA512_ROUND(c, d, e, f, g, h, a, b, w[6], 6);
+    FTL_SHA512_ROUND(b, c, d, e, f, g, h, a, w[7], 7);
+    FTL_SHA512_ROUND(a, b, c, d, e, f, g, h, w[8], 8);
+    FTL_SHA512_ROUND(h, a, b, c, d, e, f, g, w[9], 9);
+    FTL_SHA512_ROUND(g, h, a, b, c, d, e, f, w[10], 10);
+    FTL_SHA512_ROUND(f, g, h, a, b, c, d, e, w[11], 11);
+    FTL_SHA512_ROUND(e, f, g, h, a, b, c, d, w[12], 12);
+    FTL_SHA512_ROUND(d, e, f, g, h, a, b, c, w[13], 13);
+    FTL_SHA512_ROUND(c, d, e, f, g, h, a, b, w[14], 14);
+    FTL_SHA512_ROUND(b, c, d, e, f, g, h, a, w[15], 15);
+
+    for (usize base = 16; base < 80; base += 16) {
+        FTL_SHA512_SCHED_ROUND(a, b, c, d, e, f, g, h, 0, base);
+        FTL_SHA512_SCHED_ROUND(h, a, b, c, d, e, f, g, 1, base);
+        FTL_SHA512_SCHED_ROUND(g, h, a, b, c, d, e, f, 2, base);
+        FTL_SHA512_SCHED_ROUND(f, g, h, a, b, c, d, e, 3, base);
+        FTL_SHA512_SCHED_ROUND(e, f, g, h, a, b, c, d, 4, base);
+        FTL_SHA512_SCHED_ROUND(d, e, f, g, h, a, b, c, 5, base);
+        FTL_SHA512_SCHED_ROUND(c, d, e, f, g, h, a, b, 6, base);
+        FTL_SHA512_SCHED_ROUND(b, c, d, e, f, g, h, a, 7, base);
+        FTL_SHA512_SCHED_ROUND(a, b, c, d, e, f, g, h, 8, base);
+        FTL_SHA512_SCHED_ROUND(h, a, b, c, d, e, f, g, 9, base);
+        FTL_SHA512_SCHED_ROUND(g, h, a, b, c, d, e, f, 10, base);
+        FTL_SHA512_SCHED_ROUND(f, g, h, a, b, c, d, e, 11, base);
+        FTL_SHA512_SCHED_ROUND(e, f, g, h, a, b, c, d, 12, base);
+        FTL_SHA512_SCHED_ROUND(d, e, f, g, h, a, b, c, 13, base);
+        FTL_SHA512_SCHED_ROUND(c, d, e, f, g, h, a, b, 14, base);
+        FTL_SHA512_SCHED_ROUND(b, c, d, e, f, g, h, a, 15, base);
     }
+
     state[0] = static_cast<u64>(state[0] + a);
     state[1] = static_cast<u64>(state[1] + b);
     state[2] = static_cast<u64>(state[2] + c);
@@ -118,6 +159,9 @@ inline void Sha512ProcessBlock(u64 state[8], const u8* block) noexcept {
     state[7] = static_cast<u64>(state[7] + h);
     CryptoSecureZero(w, sizeof(w));
 }
+
+#undef FTL_SHA512_SCHED_ROUND
+#undef FTL_SHA512_ROUND
 
 class Sha512Engine {
 public:

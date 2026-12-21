@@ -332,7 +332,10 @@ void MtDebugReportLeaks() noexcept {
 
 #else
 
-struct alignas(16) MtLargeHeader {
+// The 128-byte header places large user data at a different page offset than
+// the 64-byte small-segment header, avoiding 4K-aliasing stalls in relocation
+// loops that copy between small and large blocks.
+struct alignas(64) MtLargeHeader {
     UintPtr Base;
     Size Reserved;
     Size Live;
@@ -343,9 +346,11 @@ struct alignas(16) MtLargeHeader {
     Uint32 Magic;
     Uint32 Flags;
     MtLargeHeader* RegistryNext;
+    Uint8 Padding[128 - (sizeof(UintPtr) + 6 * sizeof(Size) +
+                         2 * sizeof(Uint32) + sizeof(MtLargeHeader*))];
 };
-static_assert(sizeof(MtLargeHeader) % 16 == 0,
-              "MtLargeHeader must preserve 16-byte alignment");
+static_assert(sizeof(MtLargeHeader) == 128,
+              "MtLargeHeader must preserve the 128-byte large-block offset");
 
 namespace {
 

@@ -32,6 +32,17 @@ jobs:
         run: sh Tests/audit_no_stl.sh
       - name: Crypto reference check
         run: python3 Tests/crypto_reference_check.py
+      - name: Crypto scalar and software fallbacks
+        run: |
+          g++ -std=c++20 -O2 -fno-exceptions -fno-rtti -DSF_CRYPTO_DISABLE_SIMD -I. \
+            Tests/CryptoVectorTest.cpp allocator.cpp mt.cpp -pthread -ldl \
+            -o /tmp/crypto_scalar
+          /tmp/crypto_scalar
+          clang++ -std=c++20 -O2 -fno-exceptions -fno-rtti \
+            -DSF_CRYPTO_FORCE_SOFTWARE_AES=1 -I. \
+            Tests/CryptoVectorTest.cpp allocator.cpp mt.cpp -pthread -ldl \
+            -o /tmp/crypto_software_aes
+          /tmp/crypto_software_aes
 
   safety-profile:
     runs-on: ubuntu-latest

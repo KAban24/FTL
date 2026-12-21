@@ -46,7 +46,7 @@
 #include "memory.hpp"
 
 // Build-wide switch. Do not derive it from NDEBUG: the debug allocator has a
-// different Heap layout, and mixed TUs are caught by a link-time anchor below.
+// different Heap layout, and mixed TUs are caught by a link-time symbol name below.
 #ifndef FTL_ALLOC_DEBUG
 #if defined(FTL_DEBUG) || defined(_DEBUG)
 #define FTL_ALLOC_DEBUG 1
@@ -156,54 +156,48 @@ static_assert(kClassSizes[kNumClasses - 1] == kAllocMaxSmall,
               "last size class must cover kAllocMaxSmall");
 
 struct ClassMap {
-    Uint16 Values[kClassTableCount];
+    Uint8 Values[kClassTableCount];
 };
 
-constexpr ClassMap BuildClassMap(Size alignment) {
+constexpr ClassMap BuildClassMap() {
     ClassMap map{};
     for (Size i = 0; i < kClassTableCount; ++i) {
         const Size bytes = i * kClassStep;
         Size selected = kNumClasses;
         for (Size j = 0; j < kNumClasses; ++j) {
-            if (kClassSizes[j] >= bytes &&
-                (alignment == 0 || (kClassSizes[j] % alignment) == 0)) {
+            if (kClassSizes[j] >= bytes) {
                 selected = j;
                 break;
             }
         }
-        map.Values[i] = static_cast<Uint16>(selected);
+        map.Values[i] = static_cast<Uint8>(selected);
     }
     return map;
 }
 
-inline constexpr ClassMap kSizeClassMap = BuildClassMap(0);
-inline constexpr ClassMap kClassMap32 = BuildClassMap(32);
-inline constexpr ClassMap kClassMap64 = BuildClassMap(64);
+inline constexpr ClassMap kSizeClassMap = BuildClassMap();
 
 inline Uint32 ClassForSize(Size size) noexcept {
     if (size > kAllocMaxSmall) {
         return kLargeClass;
     }
     const Size index = (size + (kClassStep - 1)) / kClassStep;
-    const Uint16 cls = kSizeClassMap.Values[index];
-    return cls >= kNumClasses ? kLargeClass : static_cast<Uint32>(cls);
+    const Uint32 cls = kSizeClassMap.Values[index];
+    return cls >= kNumClasses ? kLargeClass : cls;
 }
 
 inline Uint32 ClassForAlignedSize(Size size, Size alignment) noexcept {
-    if (size > kAllocMaxSmall) {
+    if (size > kAllocMaxSmall || (alignment != 32 && alignment != 64)) {
         return kLargeClass;
     }
-    const Size index = (size + (kClassStep - 1)) / kClassStep;
-    const ClassMap* map = nullptr;
-    if (alignment == 32) {
-        map = &kClassMap32;
-    } else if (alignment == 64) {
-        map = &kClassMap64;
-    } else {
-        return kLargeClass;
+    const Size alignmentMask = alignment - 1;
+    for (Size j = 0; j < kNumClasses; ++j) {
+        if (kClassSizes[j] >= size &&
+            (kClassSizes[j] & alignmentMask) == 0) {
+            return static_cast<Uint32>(j);
+        }
     }
-    const Uint16 cls = map->Values[index];
-    return cls >= kNumClasses ? kLargeClass : static_cast<Uint32>(cls);
+    return kLargeClass;
 }
 
 inline bool DebugNeed(Size size, Size* out) noexcept {
@@ -295,7 +289,7 @@ struct alignas(64) State {
     Size ArenaBytes;
     Size LargeSlack;
     Size LargeCacheLimit;
-    bool LargeCacheEnabled;
+    bool LargeCacheDisabled;
 #if FTL_ALLOC_DEBUG
     DebugHeader* LiveSmall;
     const void* RecentFreedLarge[256];
@@ -310,15 +304,19 @@ struct GlobalInit {
     constexpr GlobalInit() noexcept = default;
 };
 
+struct NoDestructInit {
+    constexpr NoDestructInit() noexcept = default;
+};
+
 } // namespace detail
 
 class Heap {
 public:
     Heap() noexcept;
     constexpr explicit Heap(detail::GlobalInit) noexcept : State_{} {
-        State_.LargeCacheEnabled = true;
         State_.Immortal = true;
     }
+    constexpr explicit Heap(detail::NoDestructInit) noexcept : State_{} {}
     explicit Heap(const HeapConfig& config) noexcept;
     ~Heap() noexcept;
 
@@ -569,82 +567,84 @@ private:
 
 #if !defined(FTL_ALLOC_FREESTANDING)
 namespace detail {
-#if FTL_ALLOC_DEBUG
-void AbiDebugCheck() noexcept;
-#else
-void AbiReleaseCheck() noexcept;
-#endif
-}
-
-namespace {
-struct AllocAbiAnchor {
-    AllocAbiAnchor() noexcept {
-#if FTL_ALLOC_DEBUG
-        detail::AbiDebugCheck();
-#else
-        detail::AbiReleaseCheck();
-#endif
-    }
+union DefaultHeapBox {
+    Heap HeapValue;
+    constexpr DefaultHeapBox() noexcept
+        : HeapValue(NoDestructInit{}) {}
+    ~DefaultHeapBox() noexcept {}
 };
-[[maybe_unused]] AllocAbiAnchor gAllocAbiAnchor;
+
+// Namespace names differ by FTL_ALLOC_DEBUG so mixing debug and release
+// allocator objects fails at link time instead of corrupting the heap.
+#if FTL_ALLOC_DEBUG
+namespace alloc_abi_debug {
+#else
+namespace alloc_abi_release {
+#endif
+extern DefaultHeapBox gDefaultHeapBox;
 }
 
-namespace detail {
-extern Heap gDefaultHeap;
+inline Heap& DefaultHeap() noexcept {
+#if FTL_ALLOC_DEBUG
+    return alloc_abi_debug::gDefaultHeapBox.HeapValue;
+#else
+    return alloc_abi_release::gDefaultHeapBox.HeapValue;
+#endif
+}
 }
 
 [[nodiscard]] inline void* alloc(Size size) noexcept {
-    return detail::gDefaultHeap.alloc(size);
+    return detail::DefaultHeap().alloc(size);
 }
 
 [[nodiscard]] inline void* alloc(Size size, Size alignment) noexcept {
-    return detail::gDefaultHeap.alloc(size, alignment);
+    return detail::DefaultHeap().alloc(size, alignment);
 }
 
 [[nodiscard]] inline void* alloc_zeroed(Size size) noexcept {
-    return detail::gDefaultHeap.alloc_zeroed(size);
+    return detail::DefaultHeap().alloc_zeroed(size);
 }
 
 [[nodiscard]] inline void* alloc_zeroed(Size size, Size alignment) noexcept {
-    return detail::gDefaultHeap.alloc_zeroed(size, alignment);
+    return detail::DefaultHeap().alloc_zeroed(size, alignment);
 }
 
 [[nodiscard]] inline void* realloc(void* pointer, Size new_size) noexcept {
-    return detail::gDefaultHeap.realloc(pointer, new_size);
+    return detail::DefaultHeap().realloc(pointer, new_size);
 }
 
 [[nodiscard]] inline void* realloc(void* pointer, Size old_size,
                                   Size new_size) noexcept {
-    return detail::gDefaultHeap.realloc(pointer, old_size, new_size);
+    return detail::DefaultHeap().realloc(pointer, old_size, new_size);
 }
 
 [[nodiscard]] inline void* realloc_in_place(void* pointer,
                                             Size new_size) noexcept {
-    return detail::gDefaultHeap.realloc_in_place(pointer, new_size);
+    return detail::DefaultHeap().realloc_in_place(pointer, new_size);
 }
 
 inline void dealloc(void* pointer) noexcept {
-    detail::gDefaultHeap.dealloc(pointer);
+    detail::DefaultHeap().dealloc(pointer);
 }
 
 [[nodiscard]] inline Size usable_size(const void* pointer) noexcept {
-    return detail::gDefaultHeap.usable_size(pointer);
+    return detail::DefaultHeap().usable_size(pointer);
 }
 
 [[nodiscard]] inline bool owns(const void* pointer) noexcept {
-    return detail::gDefaultHeap.owns(pointer);
+    return detail::DefaultHeap().owns(pointer);
 }
 
 [[nodiscard]] inline AllocStats alloc_stats() noexcept {
-    return detail::gDefaultHeap.stats();
+    return detail::DefaultHeap().stats();
 }
 
 [[nodiscard]] inline bool alloc_validate() noexcept {
-    return detail::gDefaultHeap.validate();
+    return detail::DefaultHeap().validate();
 }
 
 inline void alloc_report_leaks() noexcept {
-    detail::gDefaultHeap.report_leaks();
+    detail::DefaultHeap().report_leaks();
 }
 #endif // !FTL_ALLOC_FREESTANDING
 

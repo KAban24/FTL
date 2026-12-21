@@ -3,7 +3,7 @@
 Date: 2026-12-20
 Environment used for verification: Fedora Linux x86_64, GCC 16.2.1, Clang 23.1.6,
 OpenSSL 4.0.3 (reference/cross-check), Python 3.15.2 (hashlib/hmac reference).
-Scope: `crypto/*.hpp` (17 headers), `Tests/CryptoVectorTest.cpp`,
+Scope: `crypto/*.hpp` (18 headers including `crypto_simd.hpp`), `Tests/CryptoVectorTest.cpp`,
 `Tests/crypto_reference_check.py`.
 No CMake, config, contract, diagnostics, container, network, site, or README/nt
 files were modified. `Tests/CryptoVectorTest.cpp` is self-contained and exposes a
@@ -13,7 +13,7 @@ library plus optional system OpenSSL libcrypto for the AES-GCM cross-check.
 
 ## Summary
 
-- Vector and edge-case suite added: `Tests/CryptoVectorTest.cpp` with **172294**
+- Vector and edge-case suite added: `Tests/CryptoVectorTest.cpp` with **172304**
   passing checks. It covers all supported primitives, official RFC/NIST vectors
   where available, independent reference cross-checks where explicitly noted,
   tag tamper checks over every tag bit, unaligned pointers (offset 1..15), large
@@ -57,6 +57,54 @@ library plus optional system OpenSSL libcrypto for the AES-GCM cross-check.
   also with the strict aliasing configuration below.
 - `Tests/audit_no_stl.sh` passes; crypto headers contain no `std::` and no C/C++
   standard library headers.
+
+## Hardware Acceleration, Fallbacks and Wipe Changes (2026-12-20)
+
+Runtime ISA dispatch lives in `crypto/crypto_simd.hpp` and is enabled only for
+hosted x86-64 GCC/Clang (`FTL_CRYPTO_X86_SIMD`); 32-bit x86, freestanding and
+other targets compile the portable scalar paths. CPUID/XCR0 feature detection is
+cached with relaxed atomics; `SF_CRYPTO_DISABLE_SIMD` forces all-scalar builds
+and `SF_CRYPTO_FORCE_SOFTWARE_AES` forces software AES for GCM/SIV as well.
+SIMD width is capped at 256-bit AVX2; no AVX-512/VAES/VPCLMUL instructions are
+emitted.
+
+- **AES-CTR/GCM/SIV:** AES-NI 8-block pipelined CTR (AES-128/192/256),
+  constant-time PCLMULQDQ GHASH, fused AES-GCM seal with AAD hashed before
+  encryption, GCM open verifies the tag before decrypting, AES-SIV AES-NI block
+  and bulk CMAC paths. Hardware and software paths agree bit-for-bit on standard
+  vectors and on AAD-aliasing in-place cases (new regression checks in
+  `Tests/CryptoVectorTest.cpp`).
+- **SHA-2/SHA-3:** SHA-256 SHA-NI multi-block path (`sha256rnds2/msg1/msg2`,
+  BE shuffles, state restored with exact streaming semantics); SHA-512/SHA-384
+  balanced scalar unrolled schedule; Keccak scalar permutation unrolled with
+  lane-XOR full-rate absorb/squeeze fast paths.
+- **ChaCha20/Poly1305/XChaCha:** 8-block AVX2 ChaCha20 with transpose/XOR;
+  AVX2 4-block Poly1305 with precomputed powers `r^2..r^4` and scalar
+  precomputation fallback; XChaCha20/XChaCha20-Poly1305 reuse the same paths.
+- **BLAKE2/BLAKE3:** AVX2 row-layout BLAKE2b (`4x64`) and BLAKE2s (`4x32`);
+  BLAKE3 AVX2 single-block compress plus 8-way chunk batching for long inputs
+  (pending chunk/CV stack/root/XOF/keyed/derive_key semantics preserved).
+- **Argon2/ASCON/Threefish/SipHash:** Argon2 AVX2 `4x64` block fill (Blamka/GB/
+  row/column P with lane rotation) with runtime dispatch; ASCON round/permutation
+  unrolling and word load/store; Threefish Mix/InvMix/permutation unrolling;
+  SipHash final-block mask cleanup.
+- **Wipe policy updates:** `CryptoSecureZero` now uses x86 `cld; rep stosb`
+  inline asm (volatile + memory clobber) and the volatile byte loop elsewhere.
+  Object key/state/destructor/`Zeroize()` wipes remain in all classes. Per-block
+  message-schedule/compress temporaries in SHA-256/SHA-512, Keccak, BLAKE2,
+  BLAKE3, Poly1305/ChaCha and Threefish are compiler-managed locals and are not
+  explicitly wiped every round/block; Argon2 still wipes its `r`/`tmp` arrays.
+  Hardware vector-register temporaries (XMM/YMM) are not guaranteed scrubbed.
+- **Validation:** strict GCC 16.2/Clang 23 Release/Debug, scalar
+  (`SF_CRYPTO_DISABLE_SIMD`) and forced-software-AES builds, ASan+UBSan,
+  differential scalar-vs-SIMD probes (random lengths, unaligned offsets,
+  streaming splits, in-place, counter overflow, tag tamper) and independent
+  recheck passed; `CryptoVectorTest` now runs **172304** checks (172304 + 10 AAD
+  aliasing parity checks). 32-bit x86 primitive headers compile strictly with
+  scalar fallback (umbrella `random.hpp`/`sys.hpp` 32-bit gap is outside crypto).
+  Honest gaps: SHA-512 is scalar-only and slower than OpenSSL; AES-GCM uses
+  128-bit AES-NI/PCLMUL rather than wider VAES/AVX-512; hardware timing is not a
+  formal side-channel proof; experimental/unaudited status is unchanged.
 
 ## Vector Coverage Matrix
 
@@ -156,12 +204,13 @@ effects require external evaluation.
 ## Secure Wipe Audit
 
 Central helper: `detail::CryptoSecureZero(void*, usize)` in
-`crypto/crypto_detail.hpp`. It writes zero bytes through a `volatile u8*` loop
-and executes `CryptoOptimizationBarrier()` afterwards. It returns immediately for
-null or zero size, uses no CRT `memset`, and is safe for unaligned destinations.
-Disassembly at `-O3` confirms the store loop is preserved for both GCC and
-Clang (see probe description above); runtime tests also verify all bytes are
-zeroed at offsets/lengths/guards.
+`crypto/crypto_detail.hpp`. On x86 GCC/Clang it executes `cld; rep stosb`
+through a volatile inline-asm block with a memory clobber, so the compiler
+cannot remove or reorder the stores; other targets use a `volatile u8*` byte
+loop followed by `CryptoOptimizationBarrier()`. It returns immediately for null
+or zero size, uses no CRT `memset`, and is safe for unaligned destinations.
+Runtime tests verify all bytes are zeroed at offsets/lengths/guards; the
+assembler string-store path is also visible in `-O3` disassembly.
 
 Hardening applied across headers:
 - Added `Zeroize()` and/or destructors to secret-bearing classes: `Sha256`,
@@ -177,10 +226,15 @@ Hardening applied across headers:
   old state/stream/key schedules where keys are re-derived or replaced.
 - Temporary buffer wipes were added or verified for:
   - SHA-2 message schedules (`w[]`), SHA-256/SHA-512 block/state after final;
-  - Keccak round temporary `b[25]`/`c[5]`; Sponge state on Zeroize;
-  - BLAKE2 compress `m[16]`/`v[16]`, keyed key reset buffers, digest state;
-  - BLAKE3 compression `m`/`state`, permutation temporary, chaining values,
-    parent/root outputs and XOF block temporaries;
+  - Keccak/Sponge state on Zeroize and destruction; the scalar Keccak round
+    temporaries `b[25]`/`c[5]` are compiler-managed locals and are not
+    explicitly wiped per round (removed from the hot loop);
+  - BLAKE2 keyed key buffers, digest/buffer state and object destruction;
+    per-compress local `m[16]`/`v[16]` are compiler-managed locals and are not
+    explicitly wiped in the hot loop (AVX2/scalar);
+  - BLAKE3 object key/CV-stack/chunk/root/context buffers and destruction;
+    per-compress local `m`/`state`, permutation temporaries and hot chaining
+    values are compiler-managed locals and not explicitly wiped per block;
   - HMAC key blocks, inner digests, HKDF `block`/`prk`, PBKDF2 `u`/`next`/`acc`
     on both success and failure paths;
   - ChaCha20 block state/workspace, Poly1305 block/state, ChaCha20-Poly1305 key
@@ -475,7 +529,7 @@ objdump -d --no-show-raw-insn /tmp/ftl/ct_probe_gcc.o
 objdump -d --no-show-raw-insn /tmp/ftl/ct_probe_clang.o
 ```
 
-Recorded results: `CryptoVectorTest: 172294 checks passed` in every build/run
+Recorded results: `CryptoVectorTest: 172304 checks passed` in every build/run
 above; existing `CryptoTest: 13035 checks passed` and
 `CryptoAdvancedTest: 5032 checks passed` in Release, O3 strict-aliasing, and
 GCC/Clang ASan+UBSan configurations; Emscripten macro and no-macro probes exit
