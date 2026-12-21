@@ -317,7 +317,7 @@ public:
         DebugTouch("operator[]");
         if constexpr (kBoundsChecks) {
             if (index >= size_) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-06",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-06R",
                     "Vector index out of range.", "Индекс Vector вне диапазона.");
                 return detail::OutOfBoundsConstSink<T>();
             }

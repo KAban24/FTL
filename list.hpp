@@ -249,7 +249,7 @@ public:
         DebugTouch("front");
         if constexpr (kBoundsChecks) {
             if (head_ == nullptr) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-19",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-19R",
                     "List front() on empty list.", "List front() на пустом списке.");
                 return detail::OutOfBoundsConstSink<T>();
             }
@@ -273,7 +273,7 @@ public:
         DebugTouch("back");
         if constexpr (kBoundsChecks) {
             if (tail_ == nullptr) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-20",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-20R",
                     "List back() on empty list.", "List back() на пустом списке.");
                 return detail::OutOfBoundsConstSink<T>();
             }

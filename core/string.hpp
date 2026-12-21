@@ -313,6 +313,7 @@ public:
                 return kInvalidIndex;
             }
 #if defined(__SSE2__) && defined(__x86_64__) && \
+    !defined(FTL_SIMD_DISABLE_SSE2) && \
     (defined(__GNUC__) || defined(__clang__))
             typedef char FtlStringVec16
                 __attribute__((vector_size(16)));
@@ -521,6 +522,7 @@ private:
         if (total <= kInlineCapacity) {
             const Uint8 second = static_cast<Uint8>(needle[1]);
 #if defined(__SSE2__) && defined(__x86_64__) && \
+    !defined(FTL_SIMD_DISABLE_SSE2) && \
     (defined(__GNUC__) || defined(__clang__))
             typedef char FtlStringFindVec16
                 __attribute__((vector_size(16)));

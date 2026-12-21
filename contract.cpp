@@ -8,9 +8,80 @@
 // небольшим POSIX-запасным вариантом.
 
 #include "contract.hpp"
+#include "containment.hpp"
+#include "forensics.hpp"
 
 namespace ftl::sf::contract {
 namespace {
+
+inline bool HasFragment(const char* text, const char* fragment) noexcept {
+    if (text == nullptr || fragment == nullptr) {
+        return false;
+    }
+    if (fragment[0] == '\0') {
+        return true;
+    }
+    for (const char* start = text; *start != '\0'; ++start) {
+        const char* left = start;
+        const char* right = fragment;
+        while (*left != '\0' && *right != '\0' && *left == *right) {
+            ++left;
+            ++right;
+        }
+        if (*right == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline containment::BugKind MapBugKind(ContractKind kind,
+                                       const char* code) noexcept {
+    if (HasFragment(code, "DOUBLE") || HasFragment(code, "UNKNOWN") ||
+        HasFragment(code, "INVALID")) {
+        return containment::BugKind::Lifetime;
+    }
+    if (HasFragment(code, "CANARY") || HasFragment(code, "CORRUPT")) {
+        return containment::BugKind::Corruption;
+    }
+    switch (kind) {
+        case ContractKind::Bounds:
+            return containment::BugKind::Bounds;
+        case ContractKind::Overflow:
+            return containment::BugKind::Overflow;
+        case ContractKind::Null:
+            return containment::BugKind::Null;
+        case ContractKind::Alignment:
+            return containment::BugKind::Alignment;
+        case ContractKind::Aliasing:
+            return containment::BugKind::Aliasing;
+        case ContractKind::Numeric:
+            return containment::BugKind::Numeric;
+        case ContractKind::Lifetime:
+            return containment::BugKind::Lifetime;
+        case ContractKind::Threading:
+            return containment::BugKind::Threading;
+        case ContractKind::Invariant:
+            return containment::BugKind::Corruption;
+        case ContractKind::Precondition:
+        case ContractKind::Postcondition:
+        case ContractKind::Custom:
+            if (HasFragment(code, "OVERFLOW")) {
+                return containment::BugKind::Overflow;
+            }
+            if (HasFragment(code, "BOUNDS")) {
+                return containment::BugKind::Bounds;
+            }
+            if (HasFragment(code, "ALIAS") || HasFragment(code, "OVERLAP")) {
+                return containment::BugKind::Aliasing;
+            }
+            if (HasFragment(code, "NULL") || HasFragment(code, "ALLOC")) {
+                return containment::BugKind::Null;
+            }
+            return containment::BugKind::Custom;
+    }
+    return containment::BugKind::Custom;
+}
 
 // Sink/rate hooks guarded by a tiny atomic spin lock touched only by hook
 // configuration and on the cold failure path; successful checks never lock.
@@ -236,8 +307,17 @@ void LogFailure(const Failure& failure) noexcept {
         return;
     }
     const HookSnapshot snapshot = SnapshotHooks();
+    forensics::RecordContractFailure(
+        failure.file, failure.line, failure.code,
+        static_cast<int>(failure.kind), failure.heavy);
+    const containment::Decision decision = containment::OnFailure(
+        MapBugKind(failure.kind, failure.code), failure.heavy, failure.file,
+        failure.line, failure.code);
     if (snapshot.rateHook != nullptr &&
         !snapshot.rateHook(snapshot.rateUser)) {
+        return;
+    }
+    if (!decision.log) {
         return;
     }
     char buffer[kContractMessageCapacity];
@@ -252,6 +332,12 @@ void LogFailure(const Failure& failure) noexcept {
 
 void HandleFailure(const Failure& failure) noexcept {
     if constexpr (::ftl::sf::kFailFast) {
+#ifndef NDEBUG
+        if (forensics::AuditMode()) {
+            (void)SoftFailure(failure);
+            return;
+        }
+#endif
         FatalFailure(failure);
     } else {
         LogFailure(failure);

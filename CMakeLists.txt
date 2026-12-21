@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(FTL VERSION 0.2.0 LANGUAGES CXX)
+project(FTL VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,6 +35,22 @@ if(FTL_OPTIMIZE_FOR_SIZE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     endif()
     add_compile_options(-flto)
     add_link_options(-flto)
+endif()
+
+set(FTL_SIMD_LEVEL "AVX2" CACHE STRING "Maximum SIMD ISA level: SCALAR (no explicit SIMD), SSE2 (128-bit), AVX2 (256-bit runtime-dispatched; AVX-512 is never emitted)")
+set_property(CACHE FTL_SIMD_LEVEL PROPERTY STRINGS SCALAR SSE2 AVX2)
+string(TOUPPER "${FTL_SIMD_LEVEL}" FTL_SIMD_LEVEL_UPPER)
+if(NOT FTL_SIMD_LEVEL_UPPER STREQUAL "SCALAR" AND
+   NOT FTL_SIMD_LEVEL_UPPER STREQUAL "SSE2" AND
+   NOT FTL_SIMD_LEVEL_UPPER STREQUAL "AVX2")
+    message(FATAL_ERROR "FTL_SIMD_LEVEL must be SCALAR, SSE2 or AVX2")
+endif()
+if(FTL_SIMD_LEVEL_UPPER STREQUAL "SCALAR")
+    set(FTL_SIMD_MAX_LEVEL 0)
+elseif(FTL_SIMD_LEVEL_UPPER STREQUAL "SSE2")
+    set(FTL_SIMD_MAX_LEVEL 1)
+else()
+    set(FTL_SIMD_MAX_LEVEL 2)
 endif()
 
 option(FTL_BUILD_TESTS "Build FTL and SF tests" ON)
@@ -117,6 +133,19 @@ else()
         "SF_SAFETY_LEVEL=SF_SAFETY_LEVEL_${SF_SAFETY_LEVEL_UPPER}")
 endif()
 ftl_apply_strict_options(ftl)
+if(FTL_SIMD_MAX_LEVEL EQUAL 0)
+    target_compile_definitions(ftl_core PUBLIC
+        FTL_SIMD_MAX_LEVEL=0 FTL_SIMD_DISABLE_SSE2=1
+        FTL_MEM_DISABLE_AVX2=1 FTL_MA_DISABLE_AVX2=1
+        FTL_CRYPTO_DISABLE_AVX2=1 SF_CRYPTO_DISABLE_SIMD=1)
+elseif(FTL_SIMD_MAX_LEVEL EQUAL 1)
+    target_compile_definitions(ftl_core PUBLIC
+        FTL_SIMD_MAX_LEVEL=1
+        FTL_MEM_DISABLE_AVX2=1 FTL_MA_DISABLE_AVX2=1
+        FTL_CRYPTO_DISABLE_AVX2=1)
+else()
+    target_compile_definitions(ftl_core PUBLIC FTL_SIMD_MAX_LEVEL=2)
+endif()
 if(FTL_SAFETY_COMPILE)
     target_compile_definitions(ftl_core PUBLIC FTL_SAFETY_COMPILE=1)
     target_compile_definitions(ftl PUBLIC FTL_SAFETY_COMPILE=1)
@@ -205,6 +234,27 @@ if(FTL_BUILD_TESTS)
     endif()
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ConcurrencyTest.cpp)
         ftl_add_core_test(concurrency_test Tests/ConcurrencyTest.cpp)
+    endif()
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ForensicsTest.cpp)
+        ftl_add_test(forensics_test Tests/ForensicsTest.cpp)
+    endif()
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/StlBridgeTest.cpp)
+        ftl_add_core_test(stl_bridge_test Tests/StlBridgeTest.cpp)
+    endif()
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/FreestandingProbe.cpp)
+        add_executable(freestanding_probe Tests/FreestandingProbe.cpp)
+        target_link_libraries(freestanding_probe PRIVATE ftl_core)
+        ftl_apply_strict_options(freestanding_probe)
+        target_compile_options(freestanding_probe PRIVATE
+            $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-ffreestanding>
+            $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-nostdinc++>
+            $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-fno-asynchronous-unwind-tables>
+            $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-fno-unwind-tables>)
+        add_test(NAME freestanding_probe COMMAND freestanding_probe)
+    endif()
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tools/platform_matrix.sh)
+        add_test(NAME platform_matrix_test
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tools/platform_matrix.sh)
     endif()
     add_test(NAME no_stl_audit
              COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tests/audit_no_stl.sh)
@@ -316,5 +366,23 @@ if(FTL_BUILD_BENCHMARKS)
         add_executable(torture_compare_stl Tests/TortureCompare.cpp)
         target_compile_definitions(torture_compare_stl PRIVATE TORTURE_VARIANT_STL)
         ftl_apply_strict_options(torture_compare_stl)
+    endif()
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/Bench/BenchMain.cpp)
+        set(ftl_extreme_bench_sources
+            Tests/Bench/BenchMain.cpp
+            Tests/Bench/BenchHft.cpp
+            Tests/Bench/BenchHighload.cpp
+            Tests/Bench/BenchGfx.cpp
+            Tests/Bench/BenchGui.cpp
+            Tests/Bench/BenchDrivers.cpp
+            Tests/Bench/BenchTorture.cpp
+            Tests/Bench/BenchSf.cpp)
+        add_executable(extreme_bench ${ftl_extreme_bench_sources})
+        target_link_libraries(extreme_bench PRIVATE ftl)
+        target_compile_definitions(extreme_bench PRIVATE FTL_BENCH_SF=1)
+        ftl_apply_strict_options(extreme_bench)
+        add_executable(extreme_bench_core ${ftl_extreme_bench_sources})
+        target_link_libraries(extreme_bench_core PRIVATE ftl_core)
+        ftl_apply_strict_options(extreme_bench_core)
     endif()
 endif()

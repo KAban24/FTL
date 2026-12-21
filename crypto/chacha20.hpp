@@ -93,7 +93,7 @@ inline void Poly1305Block(u32 h[5], const u32 r[5], const u8* block,
                    static_cast<u32>(r[3] * 5u), static_cast<u32>(r[4] * 5u));
 }
 
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
 
 #define FTL_CHACHA_AVX2_QR(a, b, c, d)                                       \
     do {                                                                     \
@@ -576,7 +576,7 @@ inline bool ChaCha20Xor(const u8* key, u32 counter, const u8* nonce,
     u8 block[64];
     usize offset = 0;
     u32 ctr = counter;
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
     if (detail::CryptoHasAvx2() && len >= 512u) {
         usize bulk = (len / 512u) * 512u;
         detail::ChaCha20XorAvx2(key, ctr, nonce, in, out, bulk);
@@ -702,7 +702,7 @@ public:
             offset += take;
         }
         usize remaining = len - offset;
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
         if (remaining >= 512u && detail::CryptoHasAvx2()) {
             usize bulk = (remaining / 512u) * 512u;
             detail::ChaCha20XorAvx2(key_, counter_, nonce_, in + offset,
@@ -843,7 +843,7 @@ public:
                 leftover_ = 0;
             }
         }
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
         // Four SIMD lanes accumulate independent block streams; each step
         // multiplies by r^4 and the previous state is pre-scaled by r^(4*groups).
         if (size >= 256u && detail::CryptoHasAvx2()) {

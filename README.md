@@ -4,13 +4,13 @@
 [![Docs — GitHub Pages](https://img.shields.io/badge/docs-GitHub%20Pages-9ccc65?style=flat-square)](https://kaban24.github.io/FTL/)
 [![License — Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square)](#)
-[![Beta](https://img.shields.io/badge/status-beta%20v0.2.0--beta-orange?style=flat-square)](#status-and-limitations)
+[![Beta](https://img.shields.io/badge/status-beta%20v0.3.0--beta-orange?style=flat-square)](#status-and-limitations)
 
 **Documentation: [kaban24.github.io/FTL](https://kaban24.github.io/FTL/)** — 92-page bilingual EN/RU manual (API, benchmarks, 3D lab, roadmap, community, Telegram DM [@kaban2402](https://t.me/kaban2402)).
 
 **C++20 low-level runtime, safety framework, highload networking and engine tooling — without STL, CRT, exceptions, RTTI or virtual dispatch in library and application code.**
 
-`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.2.0-beta** · Linux x86-64 usermode verified
+`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.3.0-beta** · Linux x86-64 usermode verified
 
 FTL is a self-contained C++20 library for systems, network services, real-time/embedded and engine-adjacent code. It has **two release paths**:
 
@@ -27,14 +27,14 @@ Naming convention for FTL releases: first word lowercase, subsequent words camel
 2. **Speed on hot paths with size-aware builds.** Runtime-dispatched x86 fast paths (`AVX2` up to 256 bits, `AES-NI`, `PCLMUL`, `SHA-NI`) with a correct scalar fallback: bulk memory copy/move/fill/find, trivially-copyable container copies/shifts, SSO strings, integer parse/format, sorting, and crypto primitives. Hot loops avoid allocation, per-block dispatch and redundant zeroing. `FTL_OPTIMIZE_FOR_SIZE=ON` switches to `-Os` (GCC) or `-Oz` (Clang) with LTO and keeps container/memory hot paths fast instead of outlining them.
 3. **Safety is a selectable layer, not hidden core overhead.** `ftl.hpp`/`ftl_core` stay raw and fast; `ftl_sf.hpp`/`ftl` adds contracts, checked containers, Debug fail-fast and Release soft containment. Sanitizer profiles (`FTL_SAFETY_COMPILE`) and constant-time/wipe rules apply to crypto regardless of tier.
 4. **Binary size and footprint.** `ftl_core`/`ftl` propagate `-ffunction-sections -fdata-sections` and `-Wl,--gc-sections`, omit unwind tables in non-sanitizer builds, avoid per-TU constructors/atexit-pinned globals and keep allocator metadata compact. The static executable carries its own runtime, so raw executable bytes are not directly comparable to a dynamically linked STL binary whose implementation lives in `libstdc++.so`; total deployed footprint (executable + runtime) is much smaller. See **Size-optimized builds** below.
-5. **Zero STL/CRT and portability.** Library code uses no `std::`/C++ standard headers, no exceptions/RTTI/virtual dispatch, and no libc calls in freestanding paths; every SIMD path compiles out cleanly (`SF_CRYPTO_DISABLE_SIMD`, `FTL_MEM_DISABLE_AVX2`, `FTL_MA_FORCE_SCALAR`).
+5. **Zero STL/CRT and portability.** Library code uses no `std::`/C++ standard headers, no exceptions/RTTI/virtual dispatch, and no libc calls in freestanding paths; every SIMD path compiles out cleanly. Default builds compile runtime-dispatched AVX2 (256-bit max, never AVX-512) with CPUID checks and scalar/SSE2 fallbacks, so one binary runs on older and newer x86-64 CPUs of the same OS. CMake `FTL_SIMD_LEVEL=SCALAR|SSE2|AVX2` (default `AVX2`) caps the compiled ISA; `-DFTL_SIMD_MAX_LEVEL=0|1|2` works for direct compilation and maps the legacy `SF_CRYPTO_DISABLE_SIMD`/`FTL_MEM_DISABLE_AVX2`/`FTL_MA_DISABLE_AVX2` switches. `Tools/run_simd_matrix.sh` builds/tests all levels with GCC and Clang. No global `-mavx2`/`-march=native` is passed: AVX2/SSE kernels use per-function target attributes plus runtime CPU checks, keeping one binary safe on older/newer CPUs.
 6. **Measure, don't claim.** Benchmarks live in `Tests/` with identical checksums across variants; numbers are from one noisy host and are not universal guarantees.
 
 ## Highlights
 
 - **Zero-SF core release path.** `ftl_core` target and `ftl.hpp` core umbrella; lowercase core containers in `core/` (`vector`, `string`, `deque`, `list`, `hashMap`, `optional`, `array`, `span`, `ringBuffer`), release network `ftl::net::{Reactor, HighloadServer, Server, ServerSettings, PacketBuilder, BufferPool, FrameDecoder, ...}` (`core/network.hpp`, `core/packet.hpp`, `core/reactor.hpp`), OOP concurrency/pool/slice in `core/concurrency.hpp` (`ftl::mt::pool`, `slice`, `ThreadPool`, `Counter`, `Flag`, `Channel`, locked `mt::vector`), crypto facade `ftl::crypto::*` (`core/crypto.hpp`), SF-free `random.hpp` (`ftl::random<T>` + `ftl::rng` back-compat namespace)/`convert.hpp`/`time.hpp`/`math`. Zero forbidden SF headers in dependency graph, zero SF symbols linked.
 - **Optional SF stability layer in Release too.** Debug SF stops at the fault with bilingual diagnostic + `ftl::Trap()`; Release SF soft-contains active tier failures: EN/RU log, `false`, thread-local out-of-bounds sink, ignored double-free — the process keeps running.
-- **No STL / no CRT in library and application code.** Zero `std::` and zero C++ standard headers outside `Tests/`; own FTL replacements (`traits.hpp`, `utility.hpp`, `limits.hpp`, `placement.hpp`, `atomic.hpp`, `source_location.hpp`, `concepts.hpp`, `cstr.hpp`, `fmt.hpp`, `sys.hpp`). `Tests/audit_no_stl.sh` enforces it and compiles a freestanding core object with zero undefined libc symbols.
+- **No STL / no CRT in library and application code.** Zero `std::` and zero C++ standard headers outside `Tests/` and the opt-in boundary adapter `Bridge/StlBridge.hpp`; own FTL replacements (`traits.hpp`, `utility.hpp`, `limits.hpp`, `placement.hpp`, `atomic.hpp`, `source_location.hpp`, `concepts.hpp`, `cstr.hpp`, `fmt.hpp`, `sys.hpp`). `Tests/audit_no_stl.sh` enforces it and compiles a freestanding core object with zero undefined libc symbols.
 - **Three named safety tiers + automatic build-config behavior.** `SF_SAFETY_LEVEL_LIGHT`, `SF_SAFETY_LEVEL_MEDIUM` (default), `SF_SAFETY_LEVEL_HARD`. Debug builds stop at the fault with a bilingual diagnostic and `ftl::Trap()`; Release builds stay alive with soft containment (log EN/RU, `false`, thread-local out-of-bounds sink, ignored double-free).
 - **Contract engine (`contract.hpp`).** `FTL_CONTRACT`, precondition/postcondition/invariant/bounds/null/overflow/alignment/range/no-overlap/finite/thread-owner/canary/liveness macros, `FTL_CHECKED_INDEX`, hooks and rate filter, bilingual format `file:line:col: error: [FTL-CONT-XX] EN: ... | RU: ... | expr: ... | FIX: ...`.
 - **Highload/Reactors:** measured **~0.95–1.0M RPS at C1K** and **~0.73–0.76M RPS at 10,000 concurrent connections** with 8 workers on one noisy host; fastest at C1K epoll, C10K epoll/io_uring close within noise. See table and caveats.
@@ -140,6 +140,32 @@ Interactive examples and explanations live in the [Learn tab](site/learn.html).
 
 ---
 
+## STL interoperability bridge
+
+`Bridge/StlBridge.hpp` is an opt-in adapter for moving data between core FTL and the standard library without hand-written loops. It is deliberately outside `ftl.hpp`/`ftl_sf.hpp`: core and SF headers never include it, the no-STL audit exempts only `Bridge/*`, and it is the only public header that includes standard headers.
+
+```cpp
+#include "Bridge/StlBridge.hpp"
+
+std::vector<int> input = {1, 2, 3};
+ftl::vector<int> ftlValues = ftl::bridge::toFtl(input);
+std::vector<int> back = ftl::bridge::toStl(ftlValues);
+const ftl::span<const int> ftlView = ftl::bridge::viewFtl(input);
+const std::span<const int> stlView = ftl::bridge::viewStl(ftlValues);
+
+std::string text = "binary\0string";
+ftl::string ftlText = ftl::bridge::toFtl(text);        // exact size, embedded NUL preserved
+std::string roundTrip = ftl::bridge::toStl(ftlText);
+std::string_view textView = ftl::bridge::viewStl(ftlText);
+
+ftl::hashMap<int, int> map = ftl::bridge::toFtlMap(std::map<int, int>{{1, 10}});
+auto unordered = ftl::bridge::toStlMap(map);
+```
+
+Supported copy/move conversions: `std::vector`/`std::array`/C arrays/`std::deque`/`std::list`/`std::optional`/`std::string`/`std::string_view`/`std::span`/`std::map`/`std::unordered_map` to core FTL equivalents, plus zero-copy views (`viewFtl`, `viewStl`, `mutableViewFtl`, `mutableViewStl`) and `moveToFtl`/`moveToStl` for vector/string handoff. Views do not own memory; keep the source alive while using them. `Tests/StlBridgeTest.cpp` verifies binary strings, embedded NULs, long heap strings, arrays/spans, sequence containers, options, maps and move semantics.
+
+---
+
 ## Safety model
 
 SF is an **optional** layer (`ftl_sf.hpp` / target `ftl`), not a requirement for the release core. When you enable SF, behavior comes from standard build configuration: **Debug SF** fails fast (diagnostic + `ftl::Trap()`); **Release SF** uses soft containment and keeps the program running. Tier is an explicit named compile-time constant:
@@ -190,9 +216,24 @@ ftl::sf::diag::Explain("layers");                            // prints all names
 
 Release SF does not emit advisor hints; it keeps soft containment. Core release carries no SF advisor/guard code at all.
 
+### Debug forensics (hidden-bug analytics) and Release containment
+
+`ftl_sf.hpp` also includes `forensics.hpp` and `containment.hpp`:
+
+- **Debug (`!NDEBUG`) — single-run hidden-bug analytics.** A bounded, allocation-free shadow allocation tracker covers all SF allocations/tiers, records typed bug events and correlates them with deterministic heuristic rules (`FORENSIC-HEUR-*`): bounds read/write, use-after-free, double-free, invalid free, uninitialized read, overflow, leak, data race, corruption, null access and aliasing. Default Debug remains fail-fast. `forensics::AuditScope`/`SetAuditMode(true)` turns active failures into recorded, safely contained events so one run can uncover multiple hidden bugs; `forensics::Analyze()` returns ranked findings with confidence, causal chain, root cause and recommended containment action; `FormatReport`/`EmitReport` print the bilingual EN/RU diagnosis + fixes without allocation. Example:
+  ```cpp
+  ftl::sf::forensics::Reset();
+  ftl::sf::forensics::AuditScope audit;
+  // exercise checked containers / SF allocations / worker threads
+  ftl::sf::forensics::FinalizeLeaks();
+  const auto report = ftl::sf::forensics::Analyze();
+  ftl::sf::forensics::EmitReport(report);
+  ```
+- **Release (`NDEBUG`) — fast soft containment decisions.** The forensics tracker is compiled out; the success path is untouched. On a failure path the containment policy engine picks a safe action (`ReturnFalse`, `UseSink`, `Clamp`, `Rebuild`, `Quarantine`, `ClearCorrupted`, `Fallback`, `Ignore`), updates thread-safe `containment::Stats`, rate-limits repeated logs, and emits the bilingual EN/RU diagnostic (never compiled out). Bool APIs return `false`, OOB indexing returns a thread-local sink, double-free/corrupted Hard allocations are refused and ignored, and the process stays alive for stable-release operation.
+
 ### Compile-time safety profile (`FTL_SAFETY_COMPILE`)
 
-Rust-like compile-time hardening switch: configure with `-DFTL_SAFETY_COMPILE=ON`. It forces `SF_SAFETY_LEVEL_HARD`, defines `FTL_SAFETY_COMPILE=1` for SF/core targets (config rejects non-HARD SF levels in this profile), and adds the `ftl_safety_compile` target (also part of `ALL`) that builds the project **twice** in nested build trees and runs all 42 tests:
+Rust-like compile-time hardening switch: configure with `-DFTL_SAFETY_COMPILE=ON`. It forces `SF_SAFETY_LEVEL_HARD`, defines `FTL_SAFETY_COMPILE=1` for SF/core targets (config rejects non-HARD SF levels in this profile), and adds the `ftl_safety_compile` target (also part of `ALL`) that builds the project **twice** in nested build trees and runs all 46 tests:
 
 1. **memory pass** — Debug HARD + ASan+UBSan+LSan with `-fsanitize=address,undefined -fno-sanitize-recover=all`, leak detection, abort/halt on error;
 2. **threads pass** — Debug HARD + TSan with `-fsanitize=thread`, `halt_on_error=1:second_deadlock_stack=1`.
@@ -347,7 +388,7 @@ ftl::time::sleep::until(deadlineNs);
 ftl::time::sleep::pure(10'000'000); // OS-only sleep, zero busy CPU
 ```
 
-Adaptive hybrid sleep: short sleeps spin with `pause` using calibrated `HwClock`; longer sleeps wait with absolute `clock_nanosleep` and spin only the final margin. Measured: `nano(100ns)` median part ~221 ns fast clock / ~591 ns external raw wall; overshoot ~4 µs at 1 ms, ~15 µs at 20 ms, ~11.8 µs at 100 ms; CPU for a 50 ms sleep ~5 µs.
+Adaptive hybrid sleep: short sleeps spin with `pause` using calibrated `HwClock`; longer sleeps wait with absolute `clock_nanosleep` and spin only the final margin. Measured: `nano(100ns)` median part ~221 ns fast clock / ~591 ns external raw wall; overshoot ~4 µs at 1 ms, ~15 µs at 20 ms, ~11.8 µs at 100 ms; CPU for a 50 ms sleep ~5 µs. Core `now_ns()`/`now::nano()` use the calibrated hardware counter mapped to the monotonic epoch at calibration (`Clock::MappedNowNs`, no syscall on the fast path) with the raw OS monotonic clock as fallback; `ftl::net::Crc32` uses constexpr-generated 8x256 slicing-by-8 tables (same CRC-32, seed-compatible).
 
 ---
 
@@ -402,6 +443,51 @@ Checksums: `0x11ac4db062cc2985`, `0xa60fa20495e644f6`, `0x2454123b14687acd`, `0x
 GCC 12.2.0 container run after review fixes (`-O3 -DNDEBUG`, 5 trials, same checksums): collision **8.907** vs STL 19.666; churn **30.568** vs 39.108; vector_48b **3.109** vs 3.462; sso_string **127.375** vs 136.398. Earlier independent baselines (GCC 12, collision/churn/vector/sso) are fixed by tombstone-free backward-shift hash deletion with a 1-bit occupancy bitmap and 1-multiply Murmur-style mixing, 3-pointer vector layout with noinline growth helpers and split size-mode slow paths, and branchless/SWAR/SSE2 SSO string paths with AVX2 substring/byte search. GCC16 `sso_string_torture` stays within ~2% of STL; GCC12 is faster.
 
 `vector_churn_48b` also exposed a 4K store-to-load aliasing pathology in the `-Os` path: small-segment data starts at page offset `0x40`, while the 80-byte `MtLargeHeader` placed large data at `0x50`, making `rep movsl` relocation loops ~6× slower. The header is now 128-byte aligned to avoid that page-offset collision.
+
+### Extreme suite: 33 workloads (`Tests/Bench/`, v0.3.0)
+
+Host: AMD Ryzen 9 7845HX, Linux x86-64, GCC 16.2.1 / Clang 23.1.6, `-O3 -DNDEBUG`, strict warnings, 7 trials, pinned CPU 23, one noisy host. Ratio = STL median ÷ FTL median (>1 = FTL faster). Both sides get identical inputs/RNG/logical work and must produce bit-identical checksums and `ops`; FTL/STL trial order alternates each trial (ABBA).
+
+| Case | GCC ns/op FTL / STL / × | Clang ns/op FTL / STL / × |
+|---|---:|---:|
+| `hft_l2_l3_orderbook` | 27.785 / 33.721 / 1.214× | 25.927 / 32.828 / 1.266× |
+| `hft_itch_wire_codec` | 25.745 / 26.461 / 1.028× | 37.510 / 35.483 / 0.946× |
+| `hft_spsc_mpsc_ring` | 3.462 / 3.238 / 0.935× | 5.373 / 5.290 / 0.984× |
+| `hft_clock_latency` | 12.606 / 25.469 / 2.020× | 18.604 / 34.571 / 1.858× |
+| `hft_cancel_storm` | 6.243 / 9.042 / 1.448× | 12.094 / 17.851 / 1.476× |
+| `hl_sharded_sessions_ttl` | 12.881 / 18.295 / 1.420× | 18.235 / 25.533 / 1.400× |
+| `hl_rate_limiter_sliding` | 11.706 / 19.869 / 1.697× | 29.010 / 35.823 / 1.235× |
+| `hl_http_router_parser` | 388.812 / 663.073 / 1.705× | 400.508 / 699.288 / 1.746× |
+| `hl_json_kv_log_ingest` | 98.784 / 115.449 / 1.169× | 127.441 / 150.780 / 1.183× |
+| `hl_economy_orderbook` | 48.823 / 66.973 / 1.372× | 44.373 / 67.543 / 1.522× |
+| `hl_session_storm` | 14.795 / 22.048 / 1.490× | 15.799 / 25.591 / 1.620× |
+| `gfx_transform_soa_1m` | 0.463 / 1.443 / 3.118× | 0.475 / 1.173 / 2.470× |
+| `gfx_vertex_skinning` | 8.266 / 9.501 / 1.149× | 8.166 / 10.772 / 1.319× |
+| `gfx_bvh_frustum_cull` | 28.714 / 59.021 / 2.055× | 26.935 / 62.450 / 2.319× |
+| `gfx_software_tile_raster` | 155.867 / 655.114 / 4.203× | 164.259 / 286.499 / 1.744× |
+| `gfx_particle_depth_sort` | 2.670 / 6.456 / 2.418× | 2.740 / 6.377 / 2.327× |
+| `gfx_ecs_archetype_churn` | 3.211 / 3.224 / 1.004× | 2.507 / 3.321 / 1.324× |
+| `gui_layout_dirty_tree` | 4.622 / 6.217 / 1.345× | 5.312 / 7.063 / 1.330× |
+| `gui_drawlist_batch` | 21.263 / 37.053 / 1.743× | 24.438 / 44.001 / 1.801× |
+| `gui_text_glyph_cache` | 29.373 / 51.065 / 1.739× | 34.655 / 61.365 / 1.771× |
+| `drv_bitmap_page_alloc` | 4.884 / 5.006 / 1.025× | 5.216 / 5.147 / 0.987× |
+| `drv_dma_desc_ring` | 134.643 / 163.302 / 1.213× | 142.922 / 146.014 / 1.022× |
+| `drv_irq_safe_log` | 1.453 / 1.711 / 1.178× | 1.452 / 1.451 / 0.999× |
+| `drv_strict_freestanding` | 45.181 / 62.694 / 1.388× | 54.689 / 56.290 / 1.029× |
+| `torture_hash_collision_tombstone` | 9.246 / 12.549 / 1.357× | 5.881 / 12.806 / 2.178× |
+| `torture_hash_random_churn` | 20.707 / 24.197 / 1.169× | 19.641 / 23.806 / 1.212× |
+| `torture_vector_churn_nontrivial` | 3.621 / 3.732 / 1.031× | 1.663 / 1.851 / 1.113× |
+| `torture_string_sso_heap_mix` | 124.387 / 134.377 / 1.080× | 119.351 / 130.874 / 1.097× |
+| `torture_sort_adversarial` | 7.037 / 21.560 / 3.064× | 6.718 / 22.548 / 3.356× |
+| `torture_cache_murder` | 8.527 / 8.486 / 0.995× | 8.074 / 8.075 / 1.000× |
+| `torture_mutex_atomic_contention` | 491.551 / 484.210 / 0.985× | 478.847 / 486.971 / 1.017× |
+| `torture_alloc_fragmentation` | 12.247 / 16.332 / 1.334× | 13.664 / 17.520 / 1.282× |
+| `torture_sf_matrix` | 11.537 / 23.196 / 2.011× | 13.880 / 23.705 / 1.708× |
+
+- **Summary:** GCC O3 arithmetic mean **1.579×**, geomean **1.465×**, wins 30/33, max 4.203×, min 0.935× (`hft_spsc_mpsc_ring`, atomic parity control). Clang O3 mean **1.504×**, geomean **1.426×**, wins 29/33, max 3.356× (`torture_sort_adversarial`), min 0.946×. GCC `-O3 -flto` mean **1.590×** / geomean 1.476×. Size builds: GCC `-Os -flto` mean **1.507×** / geomean 1.399×; Clang `-Oz -flto` mean **1.667×** / geomean 1.493×.
+- **SF tiers:** GCC LIGHT mean 1.557×, MEDIUM 1.547×, HARD 1.560× (wins 29/30/29); Clang HARD 1.468× (wins 29/33). HARD `torture_sf_matrix` is 0.397× GCC / 0.429× Clang: expected cost of Hard checks vs unchecked STL, while core and LIGHT/MEDIUM win that case 1.7–2.0×.
+- **Honest near-parity controls:** lock-free rings, mutex contention, cache pointer chase, bitmap, IRQ log and wire codec do the same atomic/memory work on both sides and land around 0.95–1.05× depending on host noise; individual reruns of `hft_l2_l3_orderbook`/`torture_cache_murder` can swing across 1.0×. No artificial work is added to either side. The strict freestanding codec is 1.029× Clang / 1.388× GCC (compiler inlining difference, reported separately).
+- **Fairness notes:** STL references are idiomatic (`std::sort`, `std::unordered_map`, plain loops). FTL's public API contributes the integral `ftl::Sort` MSD/LSD radix fast path; for HFT/Gfx hot loops the SIMD kernels (`HasAvx2()` runtime dispatch, SSE2/scalar fallback in `Tests/Bench/BenchGfx.cpp`) are benchmark-local hand-vectorized reference paths, not calls to a public FTL SIMD API. `gui_layout_dirty_tree` uses the same implicit ternary tree representation on both sides. Where parity matters both sides share the same approach: generic JSON parser, slicing-by-8 CRC32, equivalent bitmap/IRQ ordering, direct wire encode/decode, same `std::thread` harness for lock-free ring tests.
 
 ### Size-optimized builds
 
@@ -508,26 +594,25 @@ Median ns/op (final post-optimization pass):
 
 ---
 
-## Verification (v0.2.0-beta)
+## Verification (v0.3.0-beta)
 
-Final tree checks on Linux x86-64, GCC 16.2 and Clang 23, C++20:
+Final tree checks on Linux x86-64, GCC 16.2.1 and Clang 23.1.6, C++20:
 
-- **v0.2.0 changes verified:** GCC 16.2 Debug/Release 42/42 CTest; Clang 23.1 Debug/Release 42/42; ASan+UBSan+LSan 42/42; TSan 42/42; nested `FTL_SAFETY_COMPILE` memory and threads passes 42/42 each. GCC 12.2 direct strict `CoreContainersTest` (O2 and Os), `AllocatorTest`, freestanding `NoStlTest` object with zero undefined libc symbols, and GCC 12.2 TortureCompare (all four workloads faster than STL). Adversarial review found and fixes verified: 1 blocker (constant-initialized default heap preserving early allocations in both link orders), 2 major (SSO stale-tail append mask, allocator ABI namespace link guard) and 2 minor (32-bit 128-byte header padding, vector attribute macros); recheck clean. `FTL_OPTIMIZE_FOR_SIZE` CMake quickstart build: 37,848 B file / 28,504 B stripped; site `/api/benchmarks` shows updated values and smoke routes return 200.
-- **CTest 42/42** in GCC Debug (AUTO Hard), Release (AUTO Medium), Debug/Release × LIGHT/MEDIUM/HARD (6 configurations total) — all pass. Includes new core-release tests (`core_containers_test`, `core_network_test`, `core_crypto_test`, `core_no_sf_audit`) linked only against `ftl_core`.
-- **Clang** Debug + Release: **42/42** each.
-- **ASan+UBSan+LSan** (`-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all`, leaks on, Hard Debug): **42/42**.
-- **TSan** (`halt_on_error=1`, Debug Medium, GCC): **42/42**.
-- **No-STL audit:** `sh Tests/audit_no_stl.sh` passes (zero `std::` and forbidden standard headers outside `Tests/`; freestanding core object with zero undefined libc symbols).
-- **`FTL_SAFETY_COMPILE=ON`:** `ftl_safety_compile` ran both nested passes (memory ASan+UBSan+LSan and threads TSan, Debug HARD) — **42/42** tests clean in each pass.
-- **Traits portability:** `traits.hpp` avoids GCC-version-specific `__is_array/__is_function/__is_object/__is_destructible/__is_convertible` builtins (SFINAE equivalents; GCC 12+ / Clang compatible); `NoStlTest` compiles freestanding with `-nostdinc++`.
-- **Core no-SF audit:** `sh Tests/audit_core_no_sf.sh` passes (GCC+Clang): `ftl.hpp` dependency graph has zero root SF headers (`config/contract/diagnostics/checks/alloc/...`), core probe links only `allocator.cpp mt.cpp` and has zero SF symbols. Core tests (`core_containers_test`, `core_network_test`, `core_crypto_test`, `random_test`, `convert_test`, `time_sleep_test`) link only `ftl_core`.
-- **Crypto:** `CryptoVectorTest` 172,304 checks; `CryptoTest` 13,035; `CryptoAdvancedTest` 5,032; `python3 Tests/crypto_reference_check.py` passes; forced-software-AES and `-flto -O3 -fstrict-aliasing` runs pass.
-- **Examples/smoke:** `QuickStart`, `MiniGame --smoke` (deterministic), `LocalhostDemo --smoke` (3840 messages, parallel checksum 1.68× on the final noisy run / up to ~3× in earlier runs), `HighloadTest` 7,515 checks, `ReactorTest` 362 checks, `LayerAdviceTest` debug cross-thread guidance, site smoke (all pages/API 200, ETag 304, 403 traversal, 404, slowloris 1.50 s timeout, 503 drain, SIGTERM) — pass.
-- **Adversarial reviews:** multiple independent review/fix rounds covered parallel layer, network codec, math edge cases, Hard allocator quarantine/aliasing/OOM, container soft containment, crypto vectors/constant-time/wipe/UB, reactor/highload facade. Known remaining alpha/beta caveats are documented below.
-- **Kernel demo:** `Examples/kernel/ftl_kernel_demo.cpp` builds against host kernel headers (`ftl_kernel_demo.ko`, `vermagic=7.3.4-300.fc45.x86_64`, `license=GPL`); `insmod` not run (no root).
+- **CTest 46/46** in GCC Debug (AUTO Hard), GCC Release (AUTO Medium), Clang Debug and Clang Release — all pass. Includes `forensics_test` (Debug hidden-bug analytics, `AuditScope` multi-bug hunt and regressions), `stl_bridge_test`, `freestanding_probe`, `platform_matrix_test`, core-release tests and the existing suite.
+- **Nested `FTL_SAFETY_COMPILE=ON`:** `ftl_safety_compile` runs memory (ASan+UBSan+LSan) and threads (TSan) Debug HARD passes — **46/46** tests clean in each pass under strict `-Werror` flags.
+- **SF tier matrix:** `sh Tools/run_sf_matrix.sh` passes GCC CORE/LIGHT/MEDIUM/HARD Debug+Release and Clang CORE/HARD Release; Debug audit mode finds the seeded matrix bugs (`seeded=7 detected=7 root=MATRIX-UAF`); Release containment `events=3` for LIGHT/MEDIUM/HARD; `ForensicsTest` passes.
+- **SIMD level matrix:** `sh Tools/run_simd_matrix.sh` configures, builds and runs selected core/SF/math/crypto tests for GCC+Clang × `FTL_SIMD_LEVEL=SCALAR|SSE2|AVX2`; default is AVX2 256-bit runtime-dispatched with scalar fallback, AVX-512 is never emitted. Default AVX2-built Clang test binaries also run under `qemu-x86_64 -cpu qemu64` and `-cpu Nehalem` (no AVX2) and pass `core_containers_test`, `crypto_vector_test` (172,304 checks), `math_test` (378,705 checks) and `core_network_test` — one binary covers older/newer CPUs.
+- **Extreme suite:** all 33 cases pass with identical checksums across GCC/Clang O3, GCC LTO, GCC `-Os`, Clang `-Oz` (each mean ≥1.5× threshold), SF LIGHT/MEDIUM/HARD, ASan+UBSan smoke cases, TSan smoke cases and GCC+Clang freestanding probes. Reproduce with `sh Tools/run_extreme_matrix.sh all`.
+- **No-STL audit:** `sh Tests/audit_no_stl.sh` passes (zero `std::` and forbidden standard headers outside `Tests/` and opt-in `Bridge/*`; library/app code cannot include Bridge; freestanding core object with zero undefined libc symbols).
+- **Core no-SF audit:** `sh Tests/audit_core_no_sf.sh` passes (GCC+Clang): `ftl.hpp` dependency graph has zero root SF headers, core probe links only `allocator.cpp mt.cpp` and has zero SF symbols. Core tests (`core_containers_test`, `core_network_test`, `core_crypto_test`, `random_test`, `convert_test`, `time_sleep_test`) link only `ftl_core`.
+- **Platform cross-target probes:** `sh Tools/platform_matrix.sh` passes Linux x86-64/aarch64/armv7/riscv64, Android aarch64/armv7, wasm32 and Darwin x86-64/arm64 freestanding syntax checks, ARM64 kernel-header syntax (`FTL_SYS_FREESTANDING -DFTL_ALLOC_FREESTANDING -DFTL_ENTRY_KERNEL_MODULE -D__KERNEL__`), and compiles/runs a bounded freestanding clock probe with GCC and Clang. Runtime verified on Linux x86-64 only; see `STRESS_REPORT.md` section 9 for limits.
+- **Crypto:** `CryptoVectorTest` 172,304 checks; `CryptoTest` 13,035; `CryptoAdvancedTest` 5,032; `python3 Tests/crypto_reference_check.py` passes; forced-software-AES and scalar fallback builds pass.
+- **Examples/site smoke:** `QuickStart`, `MiniGame --smoke`, `LocalhostDemo --smoke`, `HighloadTest`, `ReactorTest`, `LayerAdviceTest` and site server routes (`/`, `/docs.html`, `/benchmarks.html`, `/lab.html`, `/api/health`, `/api/benchmarks`, `/api/roadmap`) — pass (site smoke rerun for this tree).
+- **Adversarial reviews:** independent SF, benchmark, bridge/platform and crypto/container review rounds were run; findings were fixed with regressions and rechecked until clean (see `FOR_LLM.md` fairness notes and `STRESS_REPORT.md` section 10).
+- **Kernel demo:** `Examples/kernel/ftl_kernel_demo.cpp` builds against host kernel headers (`vermagic=7.3.4-300.fc45.x86_64`, `license=GPL`); `insmod` not run (no root).
 - **Valgrind:** previously run per-module on base/console/filesystem/math/algorithms/os/crypto paths with 0 errors/leaks (not part of this final run).
 
-CI workflows: `.github/workflows/ci.yml` (GCC/Clang Debug/Release, CTest, quickstart, no-STL audit, crypto reference script; memory+thread sanitizer `FTL_SAFETY_COMPILE` passes) and `.github/workflows/pages.yml` (deploys static `site/` to GitHub Pages when Pages is enabled for the repository; on a private repository GitHub Pages requires a plan that supports it, otherwise enable Pages after making the repository public).
+CI workflows: `.github/workflows/ci.yml` (GCC/Clang Debug/Release, CTest, quickstart, no-STL audit, crypto reference/fallback builds, `FTL_SAFETY_COMPILE` memory+thread passes, `Tools/run_sf_matrix.sh` tier matrix and `Tools/run_simd_matrix.sh` SCALAR/SSE2/AVX2 × GCC/Clang level matrix) and `.github/workflows/pages.yml` (deploys static `site/` to GitHub Pages when Pages is enabled for the repository).
 
 ---
 
@@ -541,6 +626,8 @@ CI workflows: `.github/workflows/ci.yml` (GCC/Clang Debug/Release, CTest, quicks
 | Core release concurrency | `ftl::mt`, `ftl::sort` | `core/concurrency.hpp` (`pool`, `slice`, `ThreadPool`, `Counter`, `Flag`, `Channel`, `mt::vector`, `parallelFor`, `parallelReduce`, `sort::basic`) |
 | Core release clock/time | `ftl::time` | `core/clock.hpp`, `time.hpp` (`sleep::nano/micro/milli/seconds`, hybrid sleep), `random.hpp` (`ftl::random<T>`, `ftl::rng`), `convert.hpp`, `math/` |
 | Umbrellas | `ftl` / `ftl::sf` | `ftl.hpp` (core release only), `ftl_sf.hpp` (SF stability/prototype umbrella) |
+| OPTIONAL STL bridge | `ftl::bridge` | `Bridge/StlBridge.hpp` (boundary-only copy/move/view adapters; never included by core/SF) |
+| SF forensics/containment | `ftl::sf::forensics`, `ftl::sf::containment` | `forensics.hpp`, `containment.hpp` (Debug hidden-bug analytics, Release soft-containment policy) |
 | Allocators | `ftl`, `ftl::mt` | `allocator.hpp/.cpp` (`ftl::Heap`), `mt.hpp/.cpp` (`ftl::mt` primitives + thread-safe allocator) |
 | SF safety/core (optional) | `ftl::sf` | `config.hpp`, `contract.hpp/.cpp`, `diagnostics.hpp/.cpp`, `checks.hpp`, `alloc.hpp`, `ptr.hpp`, `clock.hpp/.cpp`, `scheduler.hpp/.cpp`; lowercase aliases `ftl::sf::vector/string/deque/list/hashMap/...` |
 | Containers/strings | `ftl::sf`, `ftl::sf::mt` | `containers.hpp`, `vector.hpp`, `string.hpp`, `deque.hpp`, `list.hpp`, `map.hpp`, `set.hpp`, `queue.hpp`, `stack.hpp`, `ring_buffer.hpp`, `array.hpp`, `span.hpp`, `optional.hpp`, `pair.hpp`, `locked.hpp`, `hash.hpp`, `container_base.hpp` |
@@ -553,7 +640,7 @@ CI workflows: `.github/workflows/ci.yml` (GCC/Clang Debug/Release, CTest, quicks
 | Utilities | `ftl::random<T>`, `ftl::rng`, `ftl::conv`, `ftl::time` | `random.hpp`, `convert.hpp`, `time.hpp` |
 | Console/FS/mmap | `ftl`, `ftl::fs` | `console.hpp/.cpp`, `filesystem.hpp/.cpp`, `mmap.hpp/.cpp` |
 | Site | — | `site/` (92-page bilingual EN/RU docs, benchmarks, 3D lab, roadmap, community, FTL HTTP server on core `ftl::net::HighloadServer`, zero comments, no external CDN) |
-| Examples/tests/tools | — | `Examples/` (`QuickStart`, `Calculator`, `Battleship`, `MiniGame`, `LocalhostDemo`, `kernel/`), `Tests/` (42 CTest targets + benchmarks + `audit_no_stl.sh` + `audit_core_no_sf.sh` + `crypto_reference_check.py`), `FOR_LLM.md`, `CRYPTO_AUDIT.md`, `STRESS_REPORT.md`, `LICENSE` |
+| Examples/tests/tools | — | `Examples/` (`QuickStart`, `Calculator`, `Battleship`, `MiniGame`, `LocalhostDemo`, `kernel/`), `Tests/` (46 CTest targets + `Tests/Bench/` extreme benchmarks + `audit_no_stl.sh` + `audit_core_no_sf.sh` + `crypto_reference_check.py`), `Tools/` (`run_extreme_matrix.sh`, `run_sf_matrix.sh`, `platform_matrix.sh`, `summarize_bench.py`), `FOR_LLM.md`, `CRYPTO_AUDIT.md`, `STRESS_REPORT.md`, `LICENSE` |
 
 `FOR_LLM.md` is a compact token-efficient contract for AI agents working on the repository.
 
@@ -576,6 +663,10 @@ ctest --test-dir build-release --output-on-failure
 
 # Explicit tier (LIGHT | MEDIUM | HARD; AUTO default is Debug=HARD, Release=MEDIUM)
 cmake -S . -B build-hard -DCMAKE_BUILD_TYPE=Release -DSF_SAFETY_LEVEL=HARD
+
+# SIMD ISA cap (default AVX2 = 256-bit runtime-dispatched; AVX-512 never emitted)
+cmake -S . -B build-sse2 -DCMAKE_BUILD_TYPE=Release -DFTL_SIMD_LEVEL=SSE2
+cmake -S . -B build-scalar -DCMAKE_BUILD_TYPE=Release -DFTL_SIMD_LEVEL=SCALAR
 ```
 
 Run the FTL site server:
@@ -599,16 +690,16 @@ make -C /lib/modules/$(uname -r)/build M=$PWD/Examples/kernel modules
 modinfo Examples/kernel/ftl_kernel_demo.ko
 ```
 
-CMake targets: **`ftl_core`** (pure release core, no SF defines/sources) and **`ftl`** (SF layer + `ftl_core`). CMake options: `SF_SAFETY_LEVEL` (`AUTO` default, or `LIGHT`/`MEDIUM`/`HARD`; emits `SF_SAFETY_LEVEL=SF_SAFETY_LEVEL_<tier>` for SF targets), `FTL_SAFETY_COMPILE` (compile-time safety profile + two nested ASan/UBSan and TSan test passes), `FTL_ENABLE_SANITIZERS`, `FTL_OPTIMIZE_FOR_SIZE` (`-Os`/`-Oz` + LTO), `FTL_BUILD_TESTS`, `FTL_BUILD_EXAMPLES`, `FTL_BUILD_BENCHMARKS`.
+CMake targets: **`ftl_core`** (pure release core, no SF defines/sources) and **`ftl`** (SF layer + `ftl_core`). CMake options: `SF_SAFETY_LEVEL` (`AUTO` default, or `LIGHT`/`MEDIUM`/`HARD`; emits `SF_SAFETY_LEVEL=SF_SAFETY_LEVEL_<tier>` for SF targets), `FTL_SAFETY_COMPILE` (compile-time safety profile + two nested ASan/UBSan and TSan test passes), `FTL_ENABLE_SANITIZERS`, `FTL_OPTIMIZE_FOR_SIZE` (`-Os`/`-Oz` + LTO), `FTL_SIMD_LEVEL` (`AVX2` default = 256-bit runtime-dispatched AVX2 max, `SSE2` = disable AVX2 kernels, `SCALAR` = no explicit SIMD; AVX-512 is rejected/never emitted), `FTL_BUILD_TESTS`, `FTL_BUILD_EXAMPLES`, `FTL_BUILD_BENCHMARKS`.
 
 ---
 
 ## Status and limitations
 
-**Beta v0.2.0-beta.** The library is verified on Linux x86-64 usermode with GCC 16.2 and Clang 23; CI runs GCC/Clang Debug/Release and sanitizers. Be aware:
+**Beta v0.3.0-beta.** The library is verified on Linux x86-64 usermode with GCC 16.2 and Clang 23; CI runs GCC/Clang Debug/Release and sanitizers. Be aware:
 
 - **Crypto is experimental and not independently audited.** No production TLS, long-term key storage or hardware side-channel claims. AES-NI local vector registers are not guaranteed to be scrubbed; only key-schedule memory is wiped. Software GHASH/AES is slow on CPUs without AES-NI.
-- **Platform branches:** Windows, macOS/BSD `kqueue`, Emscripten, lwIP and 32-bit/freestanding branches are compile-guarded and partially compile-checked, not executed here. `KqueueBackend` is guarded but untested on BSD/macOS. The io_uring→epoll→poll runtime fallback path was not exercised on this host because native io_uring/epoll were available.
+- **Platform branches:** runtime verification is Linux x86-64 only. `Tools/platform_matrix.sh` syntax-checks freestanding core headers for x86-64/aarch64/armv7/riscv64 Linux, aarch64/armv7 Android, wasm32, x86-64/arm64 Darwin, and ARM64 kernel headers (`FTL_SYS_FREESTANDING -DFTL_ALLOC_FREESTANDING -DFTL_ENTRY_KERNEL_MODULE -D__KERNEL__`), plus compiles/runs a bounded freestanding clock probe; these are compile-only checks, not device/VM runtime tests. Windows, macOS/BSD `kqueue`, Emscripten, lwIP and 32-bit branches are compile-guarded and not executed here; the io_uring→epoll→poll fallback was not exercised on this host because native io_uring/epoll were available. See `STRESS_REPORT.md` section 9.
 - **Hard allocator containment window:** stale-pointer detection for Hard `AllocBytes` is bounded (quarantine/tombstone metadata ~1024 entries / 4 MiB + 4 MiB blocked pool; blocks >4 MiB release immediately). Beyond that window an extremely old stale raw pointer can theoretically alias a reused address.
 - **Two safety scopes:** core release (`ftl::vector`, `ftl::hashMap`, `ftl::net`, ...) is fast raw C++: invalid indices, OOM handled by bool/nullptr where APIs return them, and standard UB beyond that; zero SF checks/logs. SF layer (`ftl::sf::...`) adds contracts, checked containers/allocator and Debug fail-fast / Release soft containment; it is optional for prototypes/debug and for release builds that need runtime stability containment. Soft containment logs and keeps running where safe; it is not formal memory safety or a Rust/CHERI replacement.
 - **Benchmarks:** single noisy host, same-process client/server in network bench, no CPU pinning for most runs; numbers are indicative best-of/median runs, not guarantees. `String` 255-byte single-allocation construct/destroy, small-size parallel dispatch and Perlin/fBm math are honestly slower/no-better than references on those cases; SSO short strings and core string/container torture are now at parity or faster depending on compiler.

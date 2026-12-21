@@ -125,7 +125,7 @@ inline void Blake2sCompressScalar(const u8* block, u32* h, u32 t0, u32 t1,
     }
 }
 
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
 
 FTL_CRYPTO_TARGET_AVX2 __attribute__((noinline)) inline void
 Blake2bCompressAvx2(const u8* block, u64* h, u64 t0, u64 t1,
@@ -501,7 +501,7 @@ public:
         }
         const usize directBlocks = (size - 1) / kBlockSize;
         if (directBlocks != 0) {
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
             if (detail::CryptoHasAvx2()) {
                 detail::Blake2bCompressManyAvx2(input, directBlocks, h_, &t0_,
                                                 &t1_);
@@ -570,7 +570,7 @@ private:
     }
 
     void Compress(const u8* block, bool last) noexcept {
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
         if (detail::CryptoHasAvx2()) {
             detail::Blake2bCompressAvx2(block, h_, t0_, t1_, last);
             return;
@@ -695,7 +695,7 @@ public:
         }
         const usize directBlocks = (size - 1) / kBlockSize;
         if (directBlocks != 0) {
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
             if (detail::CryptoHasAvx2()) {
                 detail::Blake2sCompressManyAvx2(input, directBlocks, h_, &t0_,
                                                 &t1_);
@@ -765,7 +765,7 @@ private:
     }
 
     void Compress(const u8* block, bool last) noexcept {
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
         if (detail::CryptoHasAvx2()) {
             detail::Blake2sCompressAvx2(block, h_, t0_, t1_, last);
             return;

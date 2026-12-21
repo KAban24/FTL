@@ -253,7 +253,7 @@ inline void Argon2FillBlockScalar(const u8* prev, const u8* ref, u8* next,
     CryptoSecureZero(tmp, sizeof(tmp));
 }
 
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
 
 FTL_CRYPTO_TARGET_AVX2 inline __m256i Argon2Blamka256(__m256i x,
                                                       __m256i y) noexcept {
@@ -393,7 +393,7 @@ Argon2FillBlockAvx2(const u8* prev, const u8* ref, u8* next,
 
 inline void Argon2FillBlock(const u8* prev, const u8* ref, u8* next,
                             bool withXor) noexcept {
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
     if (CryptoHasAvx2()) {
         Argon2FillBlockAvx2(prev, ref, next, withXor);
         return;

@@ -310,7 +310,15 @@ inline constexpr int FutexWaitPrivate = 128;
 inline constexpr int FutexWakePrivate = 129;
 inline constexpr int FutexPrivateFlag = 128;
 inline constexpr int ClockRealtime = 0;
+#if defined(__APPLE__)
+inline constexpr int ClockMonotonic = 6;
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+inline constexpr int ClockMonotonic = 4;
+#elif defined(__NetBSD__) || defined(__OpenBSD__)
+inline constexpr int ClockMonotonic = 3;
+#else
 inline constexpr int ClockMonotonic = 1;
+#endif
 inline constexpr int ClockBootTime = 7;
 inline constexpr int OpenReadOnly = 0;
 inline constexpr int OpenWriteOnly = 1;
@@ -656,7 +664,10 @@ inline const char* Getenv(const char* name) noexcept {
 }
 
 [[noreturn]] inline void ExitProcess(int status) noexcept {
-#if defined(FTL_SYS_RAW_LINUX)
+#if defined(FTL_SYS_FREESTANDING)
+    (void)status;
+    AbortProcess();
+#elif FTL_SYS_RAW_LINUX
     (void)RawSyscall(kSysExitGroup, static_cast<long>(status));
     for (;;) {
     }
@@ -664,9 +675,6 @@ inline const char* Getenv(const char* name) noexcept {
     ::ExitProcess(static_cast<UINT>(status));
     for (;;) {
     }
-#elif defined(FTL_SYS_FREESTANDING)
-    (void)status;
-    AbortProcess();
 #else
     _exit(status);
     for (;;) {

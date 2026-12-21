@@ -34,9 +34,15 @@ public:
     T& operator[](usize index) const noexcept {
         if constexpr (kBoundsChecks) {
             if (index >= size_) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-35",
-                    "Span index out of range.", "Индекс Span вне диапазона.");
-                return detail::OutOfBoundsSink<T>();
+                if constexpr (ftl::IsSameV<T, typename ftl::RemoveConst<T>::type>) {
+                    FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-35",
+                        "Span index out of range.", "Индекс Span вне диапазона.");
+                    return detail::OutOfBoundsSink<T>();
+                } else {
+                    FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-35R",
+                        "Span index out of range.", "Индекс Span вне диапазона.");
+                    return detail::OutOfBoundsConstSink<T>();
+                }
             }
         }
         return data_[index];

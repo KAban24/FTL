@@ -1,6 +1,6 @@
 # FTL for AI agents (compact contract)
 
-FTL = **Freestanding Template Library** (C++20, beta v0.2.0-beta). Read this
+FTL = **Freestanding Template Library** (C++20, beta v0.3.0-beta). Read this
 first; do not re-derive APIs from memory. If something is not listed here,
 inspect the header before using it.
 
@@ -46,9 +46,12 @@ inspect the header before using it.
 ## Hard rules (non-negotiable)
 
 - C++20, `-fno-exceptions -fno-rtti`, no `virtual`, no RTTI, no exceptions.
-- **Zero `std::` and zero C++ standard headers outside `Tests/`** (`*.hpp,
+- **Zero `std::` and zero C++ standard headers outside `Tests/` and the opt-in
+  `Bridge/StlBridge.hpp` interoperability adapter** (`*.hpp,
   *.cpp` in root/`crypto/`/`math/`/`os/`/`site/server.cpp`/`Examples/`/bench
-  code). Tests are the only place `std`/POSIX is allowed (reference harness).
+  code). Tests are the only place `std`/POSIX harness code is allowed; the
+  bridge is never included by core/SF/library/app code and the no-STL audit
+  exempts only `Bridge/*` while rejecting any include that resolves to Bridge.
 - No `sf_*.hpp` duplicates; normal file names only. No comments in `site/*.js`,
   `site/*.html`, `site/server.cpp`; concise bilingual EN/RU comments elsewhere.
 - Strict warnings clean: `-Wall -Wextra -Wpedantic -Wconversion
@@ -355,7 +358,7 @@ Crypto is **experimental**; do not claim production TLS. See `CRYPTO_AUDIT.md`.
 - CMake `-DFTL_SAFETY_COMPILE=ON`: forces SF HARD, defines
   `FTL_SAFETY_COMPILE=1` (config errors if SF tier != HARD), builds two nested
   Debug HARD passes via `Tools/SafetyCompile.cmake`/target `ftl_safety_compile`
-  (also ALL): ASan+UBSan+LSan memory pass and TSan thread pass, 42 tests each.
+  (also ALL): ASan+UBSan+LSan memory pass and TSan thread pass, 46 tests each.
 - `traits.hpp`: no GCC-version-fragile `__is_array/function/object/destructible/
   convertible` builtins; SFINAE implementations; compile freestanding
   `-nostdinc++` verified.
@@ -391,15 +394,22 @@ cmake -S . -B build-hard -DCMAKE_BUILD_TYPE=Release -DSF_SAFETY_LEVEL=HARD
 # Full safety profile: compile-time HARD + memory+thread sanitizer passes
 cmake -S . -B build-safety -DCMAKE_BUILD_TYPE=Release -DFTL_SAFETY_COMPILE=ON
 cmake --build build-safety --target ftl_safety_compile -j
+# SIMD caps (default AVX2 = 256-bit runtime-dispatched; AVX-512 never emitted)
+cmake -S . -B build-sse2 -DCMAKE_BUILD_TYPE=Release -DFTL_SIMD_LEVEL=SSE2
+cmake -S . -B build-scalar -DCMAKE_BUILD_TYPE=Release -DFTL_SIMD_LEVEL=SCALAR
 ```
 
 - Examples: `Examples/QuickStart.cpp`, `Examples/Calculator.cpp` (expression REPL/parser; `--smoke`/`--eval`/`--bench`), `Examples/Battleship.cpp` (console game; `--smoke`/`--bench N`). STL game baseline `Tests/BattleshipStl.cpp`.
 - Stress/Safety compare: `Tests/StressCompare.cpp` (`-DSTRESS_VARIANT_CORE|SF|STL`, `-DSTRESS_LABEL=...`), `Tests/StressSafetyProbe.cpp` (`-DPROBE_FTL_CORE|PROBE_FTL_SF|PROBE_STL`), `Tests/StressCompare.rs` (uncompiled, rustc absent), report `STRESS_REPORT.md` (FTL core/SF tiers vs STL/hardened STL; honest caveats: FTL core ASan misses custom allocator redzones).
-- 42 CTest targets incl core (`core_containers_test`, `core_network_test`, `core_crypto_test`, `core_no_sf_audit`) + `no_stl_audit` + `crypto_vector_test`; benchmarks:
+- 46 CTest targets incl core (`core_containers_test`, `core_network_test`, `core_crypto_test`, `core_no_sf_audit`), `forensics_test`, `stl_bridge_test`, `freestanding_probe`, `platform_matrix_test` + `no_stl_audit` + `crypto_vector_test`; benchmarks:
   `framework_bench`, `parallel_bench`, `math_bench`, `algorithms_bench`,
   `nt_bench`, `reactor_bench`.
-- `sh Tests/audit_no_stl.sh` (outside Tests must be zero `std::`/std headers;
-  freestanding core zero undefined libc symbols).
+- `sh Tests/audit_no_stl.sh` (outside Tests/Bridge must be zero `std::`/std headers; library/app code must not include Bridge; freestanding core zero undefined libc symbols).
+- `sh Tools/run_simd_matrix.sh` (builds/tests GCC+Clang x `FTL_SIMD_LEVEL=SCALAR|SSE2|AVX2`;
+  CMake default is `AVX2`, i.e. runtime-dispatched 256-bit AVX2 max, AVX-512 never
+  emitted; direct compile accepts `-DFTL_SIMD_MAX_LEVEL=0|1|2`; default binary
+  keeps CPUID dispatch + scalar/SSE2 fallbacks for older CPUs on the same OS;
+  no global `-mavx2`/`-march=native`, only per-function target attributes).
 - `sh Tests/audit_core_no_sf.sh` (GCC+Clang): `ftl.hpp` graph zero SF
   headers/machinery; core probe links only `allocator.cpp mt.cpp` and has zero
   SF symbols. CMake targets: `ftl_core` release core, `ftl` SF layer on top.
@@ -410,6 +420,102 @@ cmake --build build-safety --target ftl_safety_compile -j
   (all pages 200, APIs, ETag 304, traversal 403, 404, slowloris timeout).
 - Kernel demo: `make -C /lib/modules/$(uname -r)/build M=$PWD/Examples/kernel modules`
   (compile/modinfo verified; no insmod without root).
+
+
+## STL bridge, extreme benchmarks and portability probes (2026-12-21)
+
+- **STL bridge (opt-in boundary header, NOT included by `ftl.hpp`/`ftl_sf.hpp`):**
+  `Bridge/StlBridge.hpp`, namespace `ftl::bridge`:
+  `toFtl`/`toStl`/`moveToFtl`/`moveToStl` for `std::vector`, `std::string`,
+  `std::array`, C arrays, `std::deque`, `std::list`, `std::optional`;
+  `toFtlMap(std::map|std::unordered_map)` -> `ftl::hashMap`,
+  `toStlMap`/`toStlMapAs<StdMap>` -> STL maps;
+  zero-copy `viewFtl`/`viewStl`/`mutableViewFtl`/`mutableViewStl` for
+  vector/array/string/string_view/span. Binary strings and embedded NULs are
+  preserved. Core/SF library headers must never include `Bridge/*`; the no-STL
+  audit exempts only `Bridge/*` and enforces that library/app code does not
+  include it. Tests: `Tests/StlBridgeTest.cpp`.
+- **Extreme benchmark harness:** `Tests/Bench/BenchHarness.hpp` +
+  `Tests/Bench/BenchMain.cpp`; suites `hft`, `highload`, `gfx`, `gui`,
+  `drivers`, `torture` (including `torture_sf_matrix`). Default 7 trials,
+  0.1 ns reporting (`%.3f` ns/op), median/p50/p99/p99.9/max over trials,
+  optional per-op tail (`tail_count`, `p50/p99/p99.9/max`), bit-exact checksum
+  and identical `ops` gate, JSON output. CLI:
+  `extreme_bench --trials 7 --suite <name> --case <name> --json out.json --mode LABEL [--require-mean 1.5 --require-min 1.0]`;
+  `--list`; `--allow-few-trials` only for development. CMake targets:
+  `extreme_bench` (SF build with `FTL_BENCH_SF=1`) and `extreme_bench_core`
+  (`ftl_core`). Matrix scripts: `Tools/run_extreme_matrix.sh`
+  (`speed|lto|size|sf|sanitize|freestanding|all`) and `Tools/run_sf_matrix.sh`.
+  Latest pinned run (7 trials, CPU 23, strict `-O3 -DNDEBUG`): GCC 30/33 wins,
+  mean 1.579x / geomean 1.465x; Clang 29/33 wins, mean 1.504x / geomean 1.426x;
+  GCC LTO mean 1.590x; GCC `-Os` mean 1.507x, Clang `-Oz` mean 1.667x; SF
+  LIGHT/MEDIUM/HARD GCC means 1.557/1.547/1.560x, Clang HARD 1.468x (HARD
+  `torture_sf_matrix` 0.397x/0.429x is expected check overhead vs unchecked STL).
+  Full 33-case table/fairness notes: `README.md` extreme suite and
+  `STRESS_REPORT.md` section 10.
+- **SF safety engine (Debug analytics + Release containment):** `forensics.hpp`
+  and `containment.hpp` are included by `ftl_sf.hpp`; `Tests/ForensicsTest.cpp`
+  and `Tests/SfMatrix.cpp` cover them.
+  - `ftl::sf::forensics` (Debug only; Release compiles out to no-ops):
+    `BugClass` (`BoundsRead/Write`, `UseAfterFree`, `DoubleFree`, `InvalidFree`,
+    `UninitializedRead`, `Overflow`, `Leak`, `DataRace`, `Corruption`,
+    `NullAccess`, `Aliasing`, `None`), `Report`/`Finding`, `AuditScope`,
+    `SetAuditMode`/`AuditMode`/`BeginAudit`/`EndAudit`, `Reset`/`SetEnabled`,
+    `ShadowRecordAlloc`/`ShadowCheckFree`/`ShadowMarkFreed`/`CheckRead`/
+    `CheckWrite`/`GetShadowStats`, `RecordBoundsRead/Write`,
+    `RecordUseAfterFree`, `RecordDoubleFree`, `RecordInvalidFree`,
+    `RecordUninitializedRead`, `RecordOverflow`, `RecordLeak`,
+    `RecordCorruption`, `RecordNullAccess`, `RecordAliasing`, `RecordRace`,
+    `FinalizeLeaks`, `Analyze`, `FormatReport`, `EmitReport`, `RootCause`,
+    `RootCauseCode`. Rule IDs `FORENSIC-HEUR-*`; findings carry severity,
+    confidence, count, causal chain/cause site, bilingual explanation/fix,
+    recommended containment action. Shadow tracker is bounded 4096 entries,
+    allocation-free, all Debug tiers; overflow sets grace flag. Default Debug
+    audit=false remains fail-fast trap; `AuditScope` records+contains policy-
+    aware failures for one-run multi-bug analysis; `FatalFailure`/explicit
+    `OR_TRAP` remain always fatal.
+  - `ftl::sf::containment` (active failure path in Release; Debug logging path
+    also updates stats): `Action` (`Ignore`, `ReturnFalse`, `UseSink`, `Clamp`,
+    `Rebuild`, `Quarantine`, `ClearCorrupted`, `Fallback`), `BugKind`, `Stats`,
+    `Decision`, `OnFailure`, `RecommendedAction`, `GetStats`, `ResetStats`.
+    Rate limiter allows first 1024 logs then every 256th repeating site; no
+    locks on success paths; no allocation; Release never traps; bilingual
+    EN/RU logs stay active. Shadow tracker is compiled out in Release.
+  - Hard allocator Debug shadow detects double/invalid free across all tiers;
+    Release Hard keeps canary/registry quarantine; Light/Medium Release keep
+    contract checks. `FTL_SAFETY_COMPILE` nested memory/threads passes include
+    `forensics_test`.
+- **Platform probes:** `Tools/platform_matrix.sh` cross-checks freestanding
+  core headers for x86_64/aarch64/armv7/riscv64 Linux, aarch64/armv7 Android,
+  wasm32, x86_64/arm64 Darwin and ARM64 kernel headers; `Tests/FreestandingProbe.cpp`
+  is the strict `-ffreestanding -nostdinc++ -fno-rtti -fno-exceptions -Werror`
+  build/run probe; results/limitations are in `STRESS_REPORT.md` section 9.
+- **Clock/CRC changes:** `ftl::time::now_ns()`/`now::nano()` map a calibrated
+  hardware counter to the monotonic epoch only when calibration is marked
+  stable (seqlock-published scale+offset pair, bracketed-midpoint calibration,
+  monotonic continuity clamp on recalibration) with raw OS monotonic fallback;
+  freestanding disables hardware calibration and stays bounded. `ftl::net::Crc32`
+  uses scalar 8x256 slicing-by-8 tables (exact CRC-32, seed-compatible) with
+  byte-assembly loads for stable Clang codegen; `ByteReader/WriteBytes` varint
+  and byte-copy paths use `FTL_NET_ALWAYS_INLINE` so Clang keeps codec state in
+  registers. Cross-target fixes: `sys.hpp` exit guard uses `#if FTL_SYS_RAW_LINUX`;
+  `core/clock.hpp` 32-bit/no-int128 fallback marks unused `scale`; per-OS
+  `ClockMonotonic` IDs cover Darwin/BSD/Linux.
+- **Benchmark fairness notes (2026-12-21):** all 33 cases use identical inputs,
+  RNG/logical work and bit-exact checksums on both sides. STL references are
+  idiomatic (`std::sort`, `std::unordered_map`, raw loops); FTL's public API
+  contributes the integral `ftl::Sort` MSD/LSD radix fast path (accepted as a
+  public feature). For HFT/Gfx hot loops the AVX2/SSE kernels in
+  `Tests/Bench/BenchGfx.cpp` (`HasAvx2()` runtime dispatch + scalar fallback)
+  are benchmark-local hand-vectorized reference paths, not calls to a public
+  FTL SIMD API; `gui_layout_dirty_tree` uses the same implicit ternary tree
+  representation on both sides. Shared helpers where parity matters:
+  `HlParseJsonGeneric` on both sides, slicing-by-8 CRC on both sides, equivalent
+  bitmap/IRQ ordering, direct wire encode/decode, same `std::thread` harness for
+  lock-free ring tests, explicit acquire/release std atomics on the STL IRQ side.
+  Near-parity controls (lock-free rings, mutex, bitmap, IRQ log, cache chase,
+  wire codec) land ~0.95–1.05× on a noisy host; strict freestanding codec is
+  1.029× Clang / 1.388× GCC. Average speedup is the target, not every-case wins.
 
 ## Pitfalls checklist before editing
 

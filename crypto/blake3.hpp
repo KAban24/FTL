@@ -123,7 +123,7 @@ inline void Blake3Compress(const u32 cv[8], const u8* block, u64 counter,
     }
 }
 
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
 
 #define FTL_B3A_G(a, b, c, d, x, y)                                          \
     do {                                                                     \
@@ -426,7 +426,7 @@ Blake3HashChunks8Avx2(const u32* keyWords, u32 modeFlags, const u8* base,
 inline void Blake3CompressDispatch(const u32 cv[8], const u8* block,
                                    u64 counter, u32 blockLen, u32 flags,
                                    u32 out[16]) noexcept {
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
     if (CryptoHasAvx2()) {
         Blake3CompressAvx2(cv, block, counter, blockLen, flags, out);
         return;
@@ -610,11 +610,11 @@ public:
             const u8* cursor = input;
             usize remaining = toProcess;
             u32 cv[8];
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
             const bool useAvx2 = detail::CryptoHasAvx2();
 #endif
             while (remaining != 0) {
-#if FTL_CRYPTO_X86_SIMD
+#if FTL_CRYPTO_X86_AVX2
                 if (useAvx2 && remaining >= 3) {
                     const usize count = remaining < 8 ? remaining : 8;
                     u32 cvs[8][8];

@@ -82,6 +82,12 @@
 #  endif
 #endif
 
+#if defined(__GNUC__) || defined(__clang__)
+#  define FTL_NET_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#  define FTL_NET_ALWAYS_INLINE inline
+#endif
+
 namespace ftl::net {
 
 enum class NetError : u32 {
@@ -925,7 +931,7 @@ public:
         return true;
     }
 
-    bool ReadVarU64(u64* out) noexcept {
+    FTL_NET_ALWAYS_INLINE bool ReadVarU64(u64* out) noexcept {
         if (out == nullptr) {
             LastError_ = NetError::InvalidArgument;
             return false;
@@ -956,7 +962,7 @@ public:
         return false;
     }
 
-    bool ReadBytes(void* dst, usize count) noexcept {
+    FTL_NET_ALWAYS_INLINE bool ReadBytes(void* dst, usize count) noexcept {
         if (count == 0) {
             return true;
         }
@@ -1054,7 +1060,7 @@ public:
         return WriteU64(static_cast<u64>(value));
     }
 
-    bool WriteVarU64(u64 value) noexcept {
+    FTL_NET_ALWAYS_INLINE bool WriteVarU64(u64 value) noexcept {
         u8 bytes[10];
         usize count = 0;
         do {
@@ -1068,7 +1074,7 @@ public:
         return WriteBytes(bytes, count);
     }
 
-    bool WriteBytes(const void* src, usize count) noexcept {
+    FTL_NET_ALWAYS_INLINE bool WriteBytes(const void* src, usize count) noexcept {
         if (count == 0) {
             return true;
         }
@@ -1111,20 +1117,69 @@ private:
 // CRC32 and framed messages with bounded length and checksum validation.
 // CRC32 и кадры сообщений с ограниченной длиной и проверкой контрольной суммы.
 // ---------------------------------------------------------------------------
+namespace crc_detail {
+
+struct Crc32Tables {
+    u32 T[8][256];
+};
+
+constexpr Crc32Tables MakeCrc32Tables() noexcept {
+    Crc32Tables tables{};
+    for (u32 i = 0; i < 256u; ++i) {
+        u32 value = i;
+        for (u32 bit = 0; bit < 8u; ++bit) {
+            value = (value & 1u) != 0u
+                        ? (value >> 1u) ^ 0xEDB88320u
+                        : value >> 1u;
+        }
+        tables.T[0][i] = value;
+    }
+    for (u32 slice = 1; slice < 8u; ++slice) {
+        for (u32 i = 0; i < 256u; ++i) {
+            const u32 previous = tables.T[slice - 1u][i];
+            tables.T[slice][i] =
+                (previous >> 8u) ^ tables.T[0][previous & 0xFFu];
+        }
+    }
+    return tables;
+}
+
+
+} // namespace crc_detail
+
 inline u32 Crc32(ByteSpan data, u32 seed = 0) noexcept {
-    static constexpr u32 kTable[16] = {
-        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
-        0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
-        0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
-    u32 crc = ~seed;
     if (data.Data == nullptr) {
         return data.Length == 0 ? seed : 0;
     }
-    for (usize i = 0; i < data.Length; ++i) {
-        crc ^= static_cast<u32>(data.Data[i]);
-        crc = (crc >> 4) ^ kTable[crc & 0x0Fu];
-        crc = (crc >> 4) ^ kTable[crc & 0x0Fu];
+    static constexpr crc_detail::Crc32Tables kTables =
+        crc_detail::MakeCrc32Tables();
+    const auto& table = kTables.T;
+    u32 crc = ~seed;
+    const u8* bytes = data.Data;
+    usize remaining = data.Length;
+    while (remaining >= 8u) {
+        u32 low = 0u;
+        u32 high = 0u;
+        for (u32 b = 0u; b < 4u; ++b) {
+            low |= static_cast<u32>(bytes[b]) << (b * 8u);
+            high |= static_cast<u32>(bytes[4u + b]) << (b * 8u);
+        }
+        low ^= crc;
+        crc = table[7][low & 0xFFu] ^
+              table[6][(low >> 8u) & 0xFFu] ^
+              table[5][(low >> 16u) & 0xFFu] ^
+              table[4][(low >> 24u) & 0xFFu] ^
+              table[3][high & 0xFFu] ^
+              table[2][(high >> 8u) & 0xFFu] ^
+              table[1][(high >> 16u) & 0xFFu] ^
+              table[0][(high >> 24u) & 0xFFu];
+        bytes += 8;
+        remaining -= 8u;
+    }
+    while (remaining != 0u) {
+        crc = (crc >> 8u) ^ table[0][(crc ^ static_cast<u32>(*bytes)) & 0xFFu];
+        ++bytes;
+        --remaining;
     }
     return ~crc;
 }

@@ -555,9 +555,9 @@ inline bool CapsuleCapsule(const Capsule& a, const Capsule& b,
                            CapsuleCapsuleResult* outResult = nullptr) noexcept;
 
 // Closest points between two segments, robust for parallel and zero-length segments.
-float DistanceSqSegmentSegment(const Vec3& p1, const Vec3& q1, const Vec3& p2,
-                               const Vec3& q2, Vec3* outPoint1 = nullptr,
-                               Vec3* outPoint2 = nullptr) noexcept {
+inline float DistanceSqSegmentSegment(const Vec3& p1, const Vec3& q1, const Vec3& p2,
+                                      const Vec3& q2, Vec3* outPoint1 = nullptr,
+                                      Vec3* outPoint2 = nullptr) noexcept {
     if (!IsFinite(p1) || !IsFinite(q1) || !IsFinite(p2) || !IsFinite(q2)) {
         FTL_MA_WARN_AT("FTL-MA-05",
                        "DistanceSqSegmentSegment received non-finite input",

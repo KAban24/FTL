@@ -260,10 +260,18 @@ public:
             if (!reserve(newSize)) {
                 return false;
             }
-            T* const finish = begin_ + newSize;
-            while (end_ != finish) {
-                (void)ftl::ConstructAt<T>(static_cast<void*>(end_));
-                ++end_;
+            if constexpr (kImplicitLifetime &&
+                          (ftl::IsArithmeticV<T> || ftl::IsEnumV<T> ||
+                           ftl::IsPointerV<T>)) {
+                ftl::mem::Zero(begin_ + currentSize,
+                               (newSize - currentSize) * sizeof(T));
+                end_ = begin_ + newSize;
+            } else {
+                T* const finish = begin_ + newSize;
+                while (end_ != finish) {
+                    (void)ftl::ConstructAt<T>(static_cast<void*>(end_));
+                    ++end_;
+                }
             }
         }
         return true;
@@ -644,6 +652,14 @@ private:
                 return 0;
             }
             newCapacity = currentCapacity * 2;
+        }
+        // Keep the final growth step inside the allocator's fast small-class
+        // range when the doubled capacity would spill just past it.
+        if constexpr (sizeof(T) <= ftl::kAllocMaxSmall && alignof(T) <= 16) {
+            const Size smallCap = ftl::kAllocMaxSmall / sizeof(T);
+            if (newCapacity > smallCap && currentCapacity < smallCap) {
+                newCapacity = smallCap;
+            }
         }
         const Size currentSize = LengthBetween(oldBegin, oldEnd);
         if (newCapacity <= currentSize) {

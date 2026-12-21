@@ -7,6 +7,7 @@
 #include "config.hpp"
 #include "contract.hpp"
 #include "diagnostics.hpp"
+#include "forensics.hpp"
 #include "types.hpp"
 
 #include "placement.hpp"
@@ -604,6 +605,12 @@ inline void FreeHeavy(void* pointer) noexcept {
     const HeavyRegistry::FreeResult lookup =
         GetHeavyRegistry().Unregister(key);
     if (lookup == HeavyRegistry::FreeResult::DoubleFree) {
+#ifndef NDEBUG
+        forensics::AutoRecordSuppression suppression;
+        forensics::RecordDoubleFree(pointer, FTL_CONTRACT_FILE,
+                                    FTL_CONTRACT_LINE, 0,
+                                    "CONT-ALLOC-DOUBLE");
+#endif
         ReportHeavyError(FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
             FTL_CONTRACT_COLUMN,
             "Heavy allocator detected a double free.",
@@ -613,6 +620,11 @@ inline void FreeHeavy(void* pointer) noexcept {
         return;
     }
     if (lookup == HeavyRegistry::FreeResult::Unknown) {
+#ifndef NDEBUG
+        forensics::AutoRecordSuppression suppression;
+        forensics::RecordInvalidFree(pointer, FTL_CONTRACT_FILE,
+                                     FTL_CONTRACT_LINE, "CONT-ALLOC-UNKNOWN");
+#endif
         ReportHeavyError(FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
             FTL_CONTRACT_COLUMN,
             "Heavy allocator rejected an unknown SF pointer.",
@@ -625,6 +637,11 @@ inline void FreeHeavy(void* pointer) noexcept {
     HeavyAllocHeader* header =
         reinterpret_cast<HeavyAllocHeader*>(user - sizeof(HeavyAllocHeader));
     if (!ValidateHeavyHeader(*header, key)) {
+#ifndef NDEBUG
+        forensics::AutoRecordSuppression suppression;
+        forensics::RecordCorruption(pointer, 0, "metadata", FTL_CONTRACT_FILE,
+                                    FTL_CONTRACT_LINE, "CONT-ALLOC-META");
+#endif
         ReportHeavyError(FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
             FTL_CONTRACT_COLUMN,
             "Heavy allocator detected corrupted SF allocation metadata.",
@@ -634,6 +651,12 @@ inline void FreeHeavy(void* pointer) noexcept {
         return;
     }
     if (!CheckHeavyGuard(user, header->UserBytes)) {
+#ifndef NDEBUG
+        forensics::AutoRecordSuppression suppression;
+        forensics::RecordCorruption(pointer, header->UserBytes, "tail canary",
+                                    FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
+                                    "CONT-ALLOC-CANARY");
+#endif
         ReportHeavyError(FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
             FTL_CONTRACT_COLUMN,
             "Tail canary corrupted: out-of-bounds write past an SF allocation.",
@@ -647,6 +670,7 @@ inline void FreeHeavy(void* pointer) noexcept {
     const usize totalBytes = static_cast<usize>(header->Pad[2]);
     header->Magic = kHeavyMagicFreed;
     ftl::mem::Fill(user, 0xDD, userBytes);
+    forensics::ShadowMarkFreed(pointer, FTL_CONTRACT_FILE, FTL_CONTRACT_LINE);
     GetHeavyRegistry().Retire(reinterpret_cast<uptr>(raw), totalBytes);
 }
 
@@ -666,14 +690,22 @@ inline void FreeHeavy(void* pointer) noexcept {
             "Передай степень двойки или kAllocAlignment.");
         alignment = ftl::mt::kAllocAlignment;
     }
+    void* result = nullptr;
     if constexpr (kHeavyChecks) {
         if (alignment < alignof(alloc_detail::HeavyAllocHeader)) {
             alignment = alignof(alloc_detail::HeavyAllocHeader);
         }
-        return alloc_detail::AllocHeavy(bytes, alignment);
+        result = alloc_detail::AllocHeavy(bytes, alignment);
     } else {
-        return ftl::mt::alloc(bytes, alignment);
+        result = ftl::mt::alloc(bytes, alignment);
     }
+#ifndef NDEBUG
+    if (result != nullptr) {
+        forensics::ShadowRecordAlloc(result, bytes, FTL_CONTRACT_FILE,
+                                     FTL_CONTRACT_LINE);
+    }
+#endif
+    return result;
 }
 
 template <typename T>
@@ -698,13 +730,80 @@ inline void FreeBytes(void* pointer) noexcept {
     if (pointer == nullptr) {
         return;
     }
+#ifndef NDEBUG
+    if constexpr (!kHeavyChecks) {
+        const forensics::ShadowFreeState shadowState =
+            forensics::ShadowClaimFree(pointer, FTL_CONTRACT_FILE,
+                                       FTL_CONTRACT_LINE);
+        if (shadowState == forensics::ShadowFreeState::DoubleFree) {
+            forensics::AutoRecordSuppression suppression;
+            forensics::RecordDoubleFree(pointer, FTL_CONTRACT_FILE,
+                                        FTL_CONTRACT_LINE, 0,
+                                        "CONT-ALLOC-DOUBLE");
+            contract::HandleFailure(contract::MakeFailure(
+                FTL_CONTRACT_FILE, FTL_CONTRACT_LINE, FTL_CONTRACT_COLUMN,
+                contract::Kind::Lifetime, "CONT-ALLOC-DOUBLE", "free",
+                "Shadow tracker detected a double free of an SF allocation.",
+                "Теневой трекер обнаружил повторное освобождение (double free) выделения SF.",
+                "Free each SF allocation once; reset owning pointers after release.",
+                "Освобождай каждое выделение SF один раз; обнуляй владеющий указатель после освобождения.",
+                kHeavyChecks));
+            return;
+        }
+        if (shadowState == forensics::ShadowFreeState::InvalidFree) {
+            forensics::AutoRecordSuppression suppression;
+            forensics::RecordInvalidFree(pointer, FTL_CONTRACT_FILE,
+                                         FTL_CONTRACT_LINE,
+                                         "CONT-ALLOC-UNKNOWN");
+            contract::HandleFailure(contract::MakeFailure(
+                FTL_CONTRACT_FILE, FTL_CONTRACT_LINE, FTL_CONTRACT_COLUMN,
+                contract::Kind::Lifetime, "CONT-ALLOC-UNKNOWN", "free",
+                "Shadow tracker rejected an invalid free: unknown SF pointer.",
+                "Теневой трекер отклонил недействительное освобождение: неизвестный указатель SF.",
+                "Free only pointers returned by ftl::sf::AllocBytes/ftl::sf::AllocArray with the same safety level.",
+                "Освобождай только указатели из ftl::sf::AllocBytes/ftl::sf::AllocArray с тем же уровнем безопасности.",
+                kHeavyChecks));
+            return;
+        }
+        ftl::mt::dealloc(pointer);
+        return;
+    }
+    const forensics::ShadowFreeState shadowState =
+        forensics::ShadowCheckFree(pointer, FTL_CONTRACT_FILE,
+                                   FTL_CONTRACT_LINE);
+    if (shadowState == forensics::ShadowFreeState::DoubleFree) {
+        forensics::AutoRecordSuppression suppression;
+        forensics::RecordDoubleFree(pointer, FTL_CONTRACT_FILE,
+                                    FTL_CONTRACT_LINE, 0,
+                                    "CONT-ALLOC-DOUBLE");
+        contract::HandleFailure(contract::MakeFailure(
+            FTL_CONTRACT_FILE, FTL_CONTRACT_LINE, FTL_CONTRACT_COLUMN,
+            contract::Kind::Lifetime, "CONT-ALLOC-DOUBLE", "free",
+            "Shadow tracker detected a double free of an SF allocation.",
+            "Теневой трекер обнаружил повторное освобождение (double free) выделения SF.",
+            "Free each SF allocation once; reset owning pointers after release.",
+            "Освобождай каждое выделение SF один раз; обнуляй владеющий указатель после освобождения.",
+            kHeavyChecks));
+        return;
+    }
+    if (shadowState == forensics::ShadowFreeState::InvalidFree) {
+        forensics::AutoRecordSuppression suppression;
+        forensics::RecordInvalidFree(pointer, FTL_CONTRACT_FILE,
+                                     FTL_CONTRACT_LINE, "CONT-ALLOC-UNKNOWN");
+        contract::HandleFailure(contract::MakeFailure(
+            FTL_CONTRACT_FILE, FTL_CONTRACT_LINE, FTL_CONTRACT_COLUMN,
+            contract::Kind::Lifetime, "CONT-ALLOC-UNKNOWN", "free",
+            "Shadow tracker rejected an invalid free: unknown SF pointer.",
+            "Теневой трекер отклонил недействительное освобождение: неизвестный указатель SF.",
+            "Free only pointers returned by ftl::sf::AllocBytes/ftl::sf::AllocArray with the same safety level.",
+            "Освобождай только указатели из ftl::sf::AllocBytes/ftl::sf::AllocArray с тем же уровнем безопасности.",
+            kHeavyChecks));
+        return;
+    }
+#endif
     if constexpr (kHeavyChecks) {
         alloc_detail::FreeHeavy(pointer);
     } else {
-        // Medium/Light do not carry headers, so double-free detection for raw
-        // pointers is not possible here; contract macros cover usage errors.
-        // Medium/Light без заголовков не могут поймать double-free сырого
-        // указателя; контрактные макросы покрывают ошибки использования.
         ftl::mt::dealloc(pointer);
     }
 }

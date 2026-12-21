@@ -61,6 +61,9 @@ temp/
 AGENTS.md
 PROJECT.md
 docs/PROJECT.md
+SESSION_NOTES.md
+.pangkas/
+pangkas.jsonc
 
 # Local configuration and secrets
 .env

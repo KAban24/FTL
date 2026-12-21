@@ -58,3 +58,12 @@ jobs:
           -DFTL_BUILD_BENCHMARKS=OFF
       - name: Memory + thread sanitizer passes
         run: cmake --build build-safety --target ftl_safety_compile -j"$(nproc)"
+      - name: SF tier matrix
+        run: sh Tools/run_sf_matrix.sh
+
+  simd-levels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: SIMD level matrix (GCC+Clang x SCALAR|SSE2|AVX2)
+        run: sh Tools/run_simd_matrix.sh

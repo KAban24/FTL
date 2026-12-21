@@ -145,7 +145,7 @@ public:
         DebugTouch("operator->");
         if constexpr (kBoundsChecks) {
             if (!has_) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-38",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-38R",
                     "Optional is empty (operator->).", "Optional пуст (operator->).");
                 return &detail::OutOfBoundsConstSink<T>();
             }
@@ -169,7 +169,7 @@ public:
         DebugTouch("operator*");
         if constexpr (kBoundsChecks) {
             if (!has_) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-39",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-39R",
                     "Optional is empty (operator*).", "Optional пуст (operator*).");
                 return detail::OutOfBoundsConstSink<T>();
             }
@@ -193,7 +193,7 @@ public:
         DebugTouch("value");
         if constexpr (kBoundsChecks) {
             if (!has_) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-39",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-39R",
                     "Optional is empty (value).", "Optional пуст (value).");
                 return detail::OutOfBoundsConstSink<T>();
             }

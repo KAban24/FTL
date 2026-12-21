@@ -92,7 +92,9 @@ inline Uint64 ClockRawMonotonicNs() noexcept {
 }
 
 inline bool CompileTimeHardwareCounter() noexcept {
-#if (defined(__GNUC__) || defined(__clang__)) && \
+#if defined(FTL_SYS_FREESTANDING)
+    return false;
+#elif (defined(__GNUC__) || defined(__clang__)) && \
     (defined(__x86_64__) || defined(__i386__) || \
      defined(__aarch64__) || defined(__arm64__))
     return true;
@@ -121,6 +123,26 @@ inline Uint64 ReadHardwareSerialized() noexcept {
     return value;
 #else
     return 0u;
+#endif
+}
+
+inline Uint64 ReadHardwareFast() noexcept {
+#if (defined(__GNUC__) || defined(__clang__)) && \
+    (defined(__x86_64__) || defined(__i386__))
+    Uint32 lo = 0;
+    Uint32 hi = 0;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi) :: "memory");
+    return (static_cast<Uint64>(hi) << 32u) | static_cast<Uint64>(lo);
+#elif (defined(__GNUC__) || defined(__clang__)) && \
+    (defined(__aarch64__) || defined(__arm64__))
+    Uint64 value = 0;
+    __asm__ __volatile__("mrs %0, cntvct_el0"
+                         : "=r"(value)
+                         :
+                         : "memory");
+    return value;
+#else
+    return ReadHardwareSerialized();
 #endif
 }
 
@@ -169,6 +191,8 @@ inline Uint64 TicksToNsScaled(Uint64 ticks, Uint64 scale,
         return static_cast<Uint64>(
             (static_cast<U128>(ticks) * scale) >> kClockScaleShift);
     }
+#else
+    (void)scale;
 #endif
     return ClockMulDivU64(ticks, 1000000000ull, frequencyHz);
 }
@@ -272,6 +296,16 @@ public:
         return detail::ClockRawMonotonicNs();
     }
 
+    Uint64 MappedNowNs() const noexcept {
+        Uint64 scale = 0u;
+        Uint64 offset = 0u;
+        if (!ReadFastState(scale, offset)) [[unlikely]] {
+            return MappedNowSlow();
+        }
+        const Uint64 ticks = detail::ReadHardwareFast();
+        return detail::TicksToNsScaled(ticks, scale, 0u) + offset;
+    }
+
     Uint64 TicksToNs(Uint64 ticks) const noexcept {
         EnsureCalibrated();
         const Uint32 flags = Flags_.Load(MemoryOrder::Acquire);
@@ -329,6 +363,51 @@ public:
 private:
     Clock() noexcept = default;
 
+    bool ReadFastState(Uint64& scale, Uint64& offset) const noexcept {
+        for (Uint32 attempt = 0u; attempt < 64u; ++attempt) {
+            const Uint64 generation = Generation_.Load(MemoryOrder::Acquire);
+            if ((generation & 1u) != 0u) {
+                detail::ClockCpuRelax();
+                continue;
+            }
+            const Uint64 candidateScale = Scale_.Load(MemoryOrder::Relaxed);
+            const Uint64 candidateOffset =
+                EpochOffset_.Load(MemoryOrder::Relaxed);
+            if (Generation_.Load(MemoryOrder::Acquire) != generation) {
+                continue;
+            }
+            if (candidateScale == 0u) {
+                return false;
+            }
+            scale = candidateScale;
+            offset = candidateOffset;
+            return true;
+        }
+        return false;
+    }
+
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((noinline))
+#endif
+    Uint64 MappedNowSlow() const noexcept {
+        Uint32 flags = Flags_.Load(MemoryOrder::Acquire);
+        if ((flags & detail::kClockFlagCalibrated) == 0u) {
+            EnsureCalibrated();
+            flags = Flags_.Load(MemoryOrder::Acquire);
+        }
+        if ((flags & (detail::kClockFlagHardware |
+                      detail::kClockFlagStable)) ==
+            (detail::kClockFlagHardware | detail::kClockFlagStable)) {
+            Uint64 scale = 0u;
+            Uint64 offset = 0u;
+            if (ReadFastState(scale, offset)) {
+                const Uint64 ticks = detail::ReadHardwareFast();
+                return detail::TicksToNsScaled(ticks, scale, 0u) + offset;
+            }
+        }
+        return detail::ClockRawMonotonicNs();
+    }
+
     bool CalibrateLocked(Uint32 rounds,
                          Uint32 intervalMicros) const noexcept {
         const Uint64 startSteadyNs = detail::ClockRawMonotonicNs();
@@ -378,13 +457,19 @@ private:
         double rates[detail::kClockMaxSamples];
         Uint32 count = 0u;
         for (Uint32 i = 0u; i < rounds; ++i) {
-            const Uint64 startNs = detail::ClockRawMonotonicNs();
+            const Uint64 startRaw = detail::ClockRawMonotonicNs();
             const Uint64 c0 = detail::ReadHardwareSerialized();
-            detail::BusyWaitUntilSteadyNs(startNs + intervalNs);
+            const Uint64 afterStart = detail::ClockRawMonotonicNs();
+            detail::BusyWaitUntilSteadyNs(afterStart + intervalNs);
+            const Uint64 beforeEnd = detail::ClockRawMonotonicNs();
             const Uint64 c1 = detail::ReadHardwareSerialized();
-            const Uint64 endNs = detail::ClockRawMonotonicNs();
+            const Uint64 endRaw = detail::ClockRawMonotonicNs();
             const Uint64 deltaCycles = c1 > c0 ? c1 - c0 : 0u;
-            const Uint64 elapsedNs = endNs > startNs ? endNs - startNs : 0u;
+            const Uint64 startMid =
+                startRaw + (afterStart > startRaw ? (afterStart - startRaw) / 2u : 0u);
+            const Uint64 endMid =
+                beforeEnd + (endRaw > beforeEnd ? (endRaw - beforeEnd) / 2u : 0u);
+            const Uint64 elapsedNs = endMid > startMid ? endMid - startMid : 0u;
             if (deltaCycles > overhead && elapsedNs > 0u) {
                 const double rate =
                     static_cast<double>(deltaCycles) * 1.0e9 /
@@ -430,24 +515,55 @@ private:
                                  MemoryOrder::Relaxed);
             SpreadPpm_.Store(spreadPpm, MemoryOrder::Relaxed);
             SampleCount_.Store(count, MemoryOrder::Relaxed);
+            const Uint64 failureGeneration =
+                Generation_.Load(MemoryOrder::Relaxed);
+            Generation_.Store(failureGeneration + 1u, MemoryOrder::Release);
             Scale_.Store(0u, MemoryOrder::Relaxed);
             Flags_.Store(detail::kClockFlagCalibrated |
                              detail::kClockFlagStable,
                          MemoryOrder::Release);
+            Generation_.Store(failureGeneration + 2u, MemoryOrder::Release);
             return false;
         }
 
+        const Uint64 frequencyScale = detail::ComputeScale(frequency);
+        const Uint64 generation = Generation_.Load(MemoryOrder::Relaxed);
+        Generation_.Store(generation + 1u, MemoryOrder::Release);
         FrequencyHz_.Store(frequency, MemoryOrder::Relaxed);
         OverheadTicks_.Store(overhead, MemoryOrder::Relaxed);
         CalibrationNs_.Store(calibrationElapsedNs, MemoryOrder::Relaxed);
         SpreadPpm_.Store(spreadPpm, MemoryOrder::Relaxed);
         SampleCount_.Store(count, MemoryOrder::Relaxed);
-        Scale_.Store(detail::ComputeScale(frequency),
-                     MemoryOrder::Relaxed);
+        if (frequencyScale != 0u && stable) {
+            const Uint64 rawBefore = detail::ClockRawMonotonicNs();
+            const Uint64 tickAnchor = detail::ReadHardwareSerialized();
+            const Uint64 rawAfter = detail::ClockRawMonotonicNs();
+            const Uint64 rawAnchor = rawBefore +
+                (rawAfter > rawBefore ? (rawAfter - rawBefore) / 2u : 0u);
+            const Uint64 fastAnchor = detail::TicksToNsScaled(
+                tickAnchor, frequencyScale, frequency);
+            Uint64 newOffset = rawAnchor - fastAnchor;
+            const Uint64 oldScale = Scale_.Load(MemoryOrder::Relaxed);
+            const Uint64 oldOffset = EpochOffset_.Load(MemoryOrder::Relaxed);
+            if (oldScale != 0u) {
+                const Uint64 oldMapped =
+                    detail::TicksToNsScaled(tickAnchor, oldScale, 0u) +
+                    oldOffset;
+                const Uint64 desired =
+                    oldMapped > rawAnchor ? oldMapped : rawAnchor;
+                newOffset = desired - fastAnchor;
+            }
+            EpochOffset_.Store(newOffset, MemoryOrder::Relaxed);
+            Scale_.Store(frequencyScale, MemoryOrder::Relaxed);
+        } else {
+            EpochOffset_.Store(0u, MemoryOrder::Relaxed);
+            Scale_.Store(0u, MemoryOrder::Relaxed);
+        }
         Flags_.Store(detail::kClockFlagCalibrated |
                          detail::kClockFlagHardware |
                          (stable ? detail::kClockFlagStable : 0u),
                      MemoryOrder::Release);
+        Generation_.Store(generation + 2u, MemoryOrder::Release);
         return true;
     }
 
@@ -487,11 +603,13 @@ private:
     mutable ftl::Atomic<Uint64> CalibrationNs_{0u};
     mutable ftl::Atomic<Uint64> SpreadPpm_{0u};
     mutable ftl::Atomic<Uint64> Scale_{0u};
+    mutable ftl::Atomic<Uint64> EpochOffset_{0u};
+    mutable ftl::Atomic<Uint64> Generation_{0u};
     mutable ftl::Atomic<Uint32> SampleCount_{0u};
 };
 
 inline Uint64 MonotonicNowNs() noexcept {
-    return detail::ClockRawMonotonicNs();
+    return Clock::Instance().MappedNowNs();
 }
 
 inline Clock& FastClock() noexcept {
@@ -506,6 +624,11 @@ inline Uint64 FastNowTicks() noexcept {
     return Clock::Instance().NowTicks();
 }
 
+// Calibrated hardware clock mapped to the monotonic epoch via one anchor at
+// calibration; falls back to the raw OS monotonic clock. The fast path uses a
+// single scaled counter read with no syscall; calibration is lazy and atomic.
+// Калиброванные аппаратные часы, привязанные к эпохе monotonic одним якорем;
+// быстрый путь — одно чтение счётчика без syscall, фолбэк — сырые часы ОС.
 inline Uint64 FastNowNs() noexcept {
     return Clock::Instance().NowNs();
 }

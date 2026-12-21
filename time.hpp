@@ -192,7 +192,8 @@ inline void SpinUntilFast(Uint64 fastDeadlineNs,
 
 } // namespace detail
 
-// Current monotonic clock value in nanoseconds.
+// Current monotonic clock value in nanoseconds. Uses the calibrated hardware
+// counter mapped to the monotonic epoch when available, with raw OS clock fallback.
 // Текущее значение монотонных часов в наносекундах.
 namespace now {
 inline Uint64 nano() noexcept {

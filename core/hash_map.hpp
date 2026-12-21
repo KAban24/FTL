@@ -56,10 +56,31 @@ inline Uint64 HashStringBytes(const Uint8* bytes, Size total) noexcept {
         result = (result ^ static_cast<Uint32>(bytes[1])) * 16777619u;
         return static_cast<Uint64>(result);
     }
-    for (Size i = 0; i < total; ++i) {
-        result = (result ^ static_cast<Uint32>(bytes[i])) * 16777619u;
+    Uint64 hash = kFnvOffset ^
+                  (static_cast<Uint64>(total) * kGolden);
+    Size index = 0u;
+    while (index + 8u <= total) {
+        hash ^= ftl::mem::LoadU64(bytes + index);
+        hash *= 0x9E3779B97F4A7C15ULL;
+        hash ^= hash >> 32u;
+        index += 8u;
     }
-    return static_cast<Uint64>(result);
+    if (index < total) {
+        Uint64 tail = 0u;
+        unsigned shift = 0u;
+        while (index < total) {
+            tail |= static_cast<Uint64>(bytes[index]) << shift;
+            shift += 8u;
+            ++index;
+        }
+        hash ^= tail;
+        hash *= 0x9E3779B97F4A7C15ULL;
+        hash ^= hash >> 32u;
+    }
+    hash ^= hash >> 33u;
+    hash *= 0xff51afd7ed558ccdULL;
+    hash ^= hash >> 33u;
+    return hash;
 }
 
 } // namespace hash_detail

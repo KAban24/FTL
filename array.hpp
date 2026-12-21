@@ -53,7 +53,7 @@ public:
     const T& operator[](usize index) const noexcept {
         if constexpr (kBoundsChecks) {
             if (index >= N) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-32",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-32R",
                     "Array index out of range.", "Индекс Array вне диапазона.");
                 return detail::OutOfBoundsConstSink<T>();
             }

@@ -17,6 +17,35 @@ using uintptr_t = __UINTPTR_TYPE__;
 using size_t = __SIZE_TYPE__;
 using ptrdiff_t = __PTRDIFF_TYPE__;
 
+// SIMD level configuration (0 = scalar/no explicit SIMD, 1 = SSE2/128-bit max,
+// 2 = AVX2/256-bit runtime-dispatched max; AVX-512 is never emitted).
+// 0 = скаляр, 1 = SSE2/128 бит, 2 = AVX2/256 бит с runtime-диспетчеризацией.
+#ifndef FTL_SIMD_MAX_LEVEL
+# define FTL_SIMD_MAX_LEVEL 2
+#endif
+#if (FTL_SIMD_MAX_LEVEL < 0) || (FTL_SIMD_MAX_LEVEL > 2)
+# error "FTL_SIMD_MAX_LEVEL must be 0 (scalar), 1 (SSE2) or 2 (AVX2 max)"
+#endif
+#if FTL_SIMD_MAX_LEVEL < 2
+# if !defined(FTL_MEM_DISABLE_AVX2)
+#  define FTL_MEM_DISABLE_AVX2 1
+# endif
+# if !defined(FTL_MA_DISABLE_AVX2)
+#  define FTL_MA_DISABLE_AVX2 1
+# endif
+# if !defined(FTL_CRYPTO_DISABLE_AVX2)
+#  define FTL_CRYPTO_DISABLE_AVX2 1
+# endif
+#endif
+#if FTL_SIMD_MAX_LEVEL < 1
+# if !defined(FTL_SIMD_DISABLE_SSE2)
+#  define FTL_SIMD_DISABLE_SSE2 1
+# endif
+# if !defined(SF_CRYPTO_DISABLE_SIMD)
+#  define SF_CRYPTO_DISABLE_SIMD 1
+# endif
+#endif
+
 namespace ftl {
 
 using uint8_t = ::uint8_t;

@@ -13,6 +13,7 @@
 #include "config.hpp"
 #include "diagnostics.hpp"
 #include "checks.hpp"
+#include "forensics.hpp"
 #include "types.hpp"
 
 namespace ftl::sf {
@@ -560,14 +561,18 @@ inline void DescribeLayerHints() noexcept {
 
 #ifndef NDEBUG
 inline void OnCoreCrossThreadAccess(
-    const void* /*object*/, ::ftl::core_detail::DebugContainerKind /*kind*/,
-    const char* /*operation*/) noexcept {
+    const void* object, ::ftl::core_detail::DebugContainerKind /*kind*/,
+    const char* operation) noexcept {
+    ::ftl::sf::forensics::RecordRace(object, operation, FTL_CONTRACT_FILE,
+                                     FTL_CONTRACT_LINE);
     Hint(Module::Containers);
 }
 
 inline void OnSfCrossThreadAccess(
-    const void* /*object*/, ::ftl::sf::detail::DebugContainerKind /*kind*/,
-    const char* /*operation*/) noexcept {
+    const void* object, ::ftl::sf::detail::DebugContainerKind /*kind*/,
+    const char* operation) noexcept {
+    ::ftl::sf::forensics::RecordRace(object, operation, FTL_CONTRACT_FILE,
+                                     FTL_CONTRACT_LINE);
     Hint(Module::Containers);
 }
 

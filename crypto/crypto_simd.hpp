@@ -30,6 +30,12 @@
 #  define FTL_CRYPTO_X86_SIMD 0
 #endif
 
+#if FTL_CRYPTO_X86_SIMD && !defined(FTL_CRYPTO_DISABLE_AVX2)
+# define FTL_CRYPTO_X86_AVX2 1
+#else
+# define FTL_CRYPTO_X86_AVX2 0
+#endif
+
 namespace ftl::sf {
 namespace detail {
 
@@ -43,6 +49,10 @@ inline constexpr u32 kCryptoCpuSha = 1u << 6;
 
 inline constexpr bool CryptoSimdCompiled() noexcept {
     return FTL_CRYPTO_X86_SIMD != 0;
+}
+
+inline constexpr bool CryptoSimdAvx2Compiled() noexcept {
+    return FTL_CRYPTO_X86_AVX2 != 0;
 }
 
 #if FTL_CRYPTO_X86_SIMD
@@ -166,11 +176,15 @@ inline bool CryptoHasShaNi() noexcept {
 }
 
 inline bool CryptoHasAvx2() noexcept {
+#if !FTL_CRYPTO_X86_AVX2
+    return false;
+#else
     return (CryptoCpuFeatures() &
             (kCryptoCpuSse2 | kCryptoCpuSsse3 | kCryptoCpuSse41 |
              kCryptoCpuAvx2)) ==
            (kCryptoCpuSse2 | kCryptoCpuSsse3 | kCryptoCpuSse41 |
             kCryptoCpuAvx2);
+#endif
 }
 
 #else

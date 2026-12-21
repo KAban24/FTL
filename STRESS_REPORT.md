@@ -1,8 +1,8 @@
 # FTL Stress and Safety Comparison Report
 
-Date: 2026-12-21 (v0.2.0 core/STL rerun added; full 7-variant matrix from 2026-12-20)
-Repository: FTL (`v0.2.0-beta`)
-Baseline: FTL v0.2.0-beta. Scope of this report: `Tests/StressCompare.cpp`, `Tests/StressSafetyProbe.cpp`, `Tests/StressCompare.rs`, `STRESS_REPORT.md`.
+Date: 2026-12-21 (v0.3.0 extreme suite added; v0.2.0 core/STL rerun and 2026-12-20 full 7-variant matrix retained)
+Repository: FTL (`v0.3.0-beta`)
+Baseline: FTL v0.3.0-beta (stress matrix baseline v0.2.0-beta). Scope of this report: `Tests/StressCompare.cpp`, `Tests/StressSafetyProbe.cpp`, `Tests/StressCompare.rs`, `STRESS_REPORT.md`.
 
 ## 1. Summary
 
@@ -250,3 +250,152 @@ Notes for STL:
 - `Tests/StressSafetyProbe.cpp` disables core dumps for child scenarios; run crashing variants manually with `ulimit -c 0` to avoid system coredump overhead.
 - Rust toolchain is absent; `Tests/StressCompare.rs` is unverified locally and no Rust results exist in this report.
 - Final post-optimization numbers, `CopyBench`/`CryptoBench`/`AlgorithmsBench` tables and the OOP API updates are documented in `README.md`; CMake build/test matrix and audits are summarized in the Verification section there.
+
+Date: 2026-12-21. Host-tested target: Linux x86-64 (AMD Ryzen 9 7845HX), GCC 16.2.1 and Clang 23.1.6.
+No Android device/emulator, Windows, macOS, BSD, or kernel VM was available during this pass.
+This document separates **verified on host**, **cross-compiled syntax check**, and **static/code-path analysis**.
+
+## 9. Platform portability analysis (Linux host + cross-target static checks)
+
+| Target | Arch | Method | Result | Limits |
+|---|---|---|---|---|
+| Linux user-mode | x86-64 | full CMake build, sanitizer profiles, benchmarks, freestanding probe | verified | only host runtime tested |
+| Linux user-mode headers | aarch64, armv7, riscv64 | `clang++ --target=... -ffreestanding -nostdinc++` syntax check (`Tools/platform_matrix.sh`) | pass | no sysroot/run; network headers require target sysroot |
+| Android user-mode headers | aarch64, armv7 (`*-linux-android*`) | same freestanding syntax check | pass | NDK headers/sysroot not present; no device/emulator run |
+| Linux kernel headers | aarch64 (`aarch64-linux-gnu`) | `-DFTL_SYS_FREESTANDING -DFTL_ALLOC_FREESTANDING -DFTL_ENTRY_KERNEL_MODULE -D__KERNEL__ -ffreestanding -nostdinc++` syntax check (core containers/algorithms/random/time/math/entry) | pass | no GKI tree or module load test; allocator requires kernel `PlatformHooks` |
+| Apple Darwin headers | x86-64, arm64 | cross syntax check with `-mmacosx-version-min=10.15` | pass | no SDK/link/runtime; Apple Silicon counter behavior unverified |
+| Emscripten/wasm32 headers | wasm32 | cross freestanding syntax check | pass | no Emscripten runtime/pthreads/filesystem test |
+| Windows | x86-64 | static code-path audit only | not compiled | no MinGW/MSVC headers here; `windows.h` is required by `sys.hpp` on `_WIN32` |
+| BSD family | x86-64/aarch64 | static code-path audit only | not compiled | kqueue/poll backends present; errno symbol assumptions need per-BSD verification |
+| Bare-metal/RTOS | any | entry macros + `FTL_ALLOC_FREESTANDING`/`PlatformHooks` audit | design path present | requires port-provided hooks; no RTOS target test |
+
+Reproduce cross-target checks (`PORT SKIP` only when `CXX_PLATFORM` is absent; present compilers are probed once each and a `FreestandingClockProbe` compile/run failure is `FAIL`):
+
+```sh
+sh Tools/platform_matrix.sh
+```
+
+### Linux x86-64 (verified)
+
+- Core (`ftl.hpp`/`ftl_core`) and SF (`ftl_sf.hpp`/`ftl`) build with GCC and Clang under strict `-Werror`; Debug/Release, ASan+UBSan+LSan, TSan and nested `FTL_SAFETY_COMPILE` pass.
+- Allocator uses `mmap`/`mremap`/`madvise` on Linux and per-thread segment caches; large headers are 128-byte aligned to avoid 4K aliasing.
+- `sys.hpp` uses raw `syscall` on x86-64/aarch64 for ABI-critical calls; `time::now_ns()` maps a calibrated hardware counter to the monotonic epoch only when calibration is marked stable (seqlock-published scale+offset pair, bracketed-midpoint frequency/anchor calibration, monotonic continuity clamp on recalibration) with a raw OS monotonic clock fallback. Freestanding (`FTL_SYS_FREESTANDING`) disables hardware calibration and `now_ns()` stays bounded (no spin); `ExitProcess` checks freestanding before raw-syscall Linux. Per-OS `ClockMonotonic` IDs are defined for Darwin (6), FreeBSD/DragonFly (4), NetBSD/OpenBSD (3), Linux (1). Measured drift vs raw monotonic over 0.5 s: ~15 ppm; concurrent `Calibrate()`/reader probe reported 0 backward jumps.
+- Reactor supports io_uring, epoll, kqueue, poll and select with compile-time backend selection; Linux builds exercise epoll/io_uring.
+- SIMD is runtime-dispatched AVX2 (256-bit max, AVX-512 never emitted) with CPUID checks and scalar/SSE2 fallbacks so one default binary covers older and newer x86-64 CPUs on the same OS. CMake `FTL_SIMD_LEVEL=SCALAR|SSE2|AVX2` (default `AVX2`) caps compiled ISA; direct builds accept `FTL_SIMD_MAX_LEVEL=0|1|2` and legacy `SF_CRYPTO_DISABLE_SIMD`/`FTL_MEM_DISABLE_AVX2`/`FTL_MA_DISABLE_AVX2`. Verified via `Tools/run_simd_matrix.sh` (GCC+Clang x SCALAR/SSE2/AVX2 selected core/SF/math/crypto tests all pass); `objdump` check on Clang test binaries: SCALAR/SSE2 0 `ymm`, AVX2 has `ymm`, 0 `zmm` in all levels. Default AVX2-built Clang binaries also pass under `qemu-x86_64 -cpu qemu64` and `-cpu Nehalem` (no AVX2): `core_containers_test`, `crypto_vector_test` 172,304 checks, `math_test` 378,705 checks, `core_network_test` 5,711 checks. No global `-mavx2`/`-march=native` is passed; per-function target attributes plus CPUID checks keep one binary portable.
+
+### Android user-mode
+
+What works from the same sources:
+
+- `sys.hpp` treats `__linux__` + `aarch64`/`x86_64` as raw-Linux; Android Bionic provides `mmap`, `futex`, `clock_gettime`, `getrandom`, `pthread` and sockets for normal app processes.
+- `os/system.cpp` already has `__ANDROID__` branches; `mt.cpp` uses pthread on non-freestanding POSIX Android; allocator requests page size from `sysconf(_SC_PAGESIZE)`, so 16 KB-page Android devices are not hardcoded to 4 KB in the allocator.
+- AVX2 paths compile out on ARM; scalar and NEON-free fallbacks are used. Runtime SIMD checks are x86-specific, so ARM builds stay on scalar kernels unless a target-specific backend is added later.
+- Core/SF headers compile cleanly for `aarch64-linux-android` and `armv7a-linux-androideabi` in the freestanding probe.
+
+NDK integration notes (not yet runtime-tested):
+
+```sh
+# Application.mk / CMake toolchain: arm64-v8a and armeabi-v7a
+# Required flags are already compatible with FTL:
+-std=c++20 -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections
+```
+
+- Link `-pthread` and `-ldl` for user-mode targets that use threads/dynamic loading.
+- Android app sandbox/seccomp policy varies by API level and vendor; raw syscall fallbacks can be blocked in hardened profiles. Use Bionic wrappers where the app targets such profiles (the POSIX code paths in `allocator.cpp`/`mt.cpp` already exist when raw syscall path is disabled).
+- `io_uring` is not available on older Android kernels; reactor auto-selection falls back to epoll/poll.
+- No Android NDK/devices were present during this pass: only syntax checks and source audit. Do not treat this as a device-verified claim.
+
+### Android kernel / Linux kernel (GKI ARM64)
+
+- `entry.hpp` provides `FTL_DEFINE_KERNEL_MODULE_MAIN`/`FTL_ENTRY_KERNEL_MODULE` with init/exit wrappers and no CRT entry. `Examples/kernel/ftl_kernel_demo.cpp` shows the standalone module path.
+- Core headers that do not require an OS (`types.hpp`, `memory.hpp`, `algorithms.hpp`, `random.hpp`, `time.hpp`, `math/math.hpp`, `entry.hpp`, `core/vector.hpp`, `core/string.hpp`, `core/hash_map.hpp`, `core/ring_buffer.hpp`, `core/clock.hpp`) pass the freestanding `aarch64-linux-gnu` kernel syntax probe with `FTL_ENTRY_KERNEL_MODULE` + `__KERNEL__` (GKI-compatible flags; no actual GKI tree).
+- Kernel build constraints: no exceptions/RTTI, no libc/libstdc++, no user `mmap`/pthread, no XMM/AVX register use on x86 (`-mno-sse -mno-avx`); ARM64 should use the kernel's own flags (`-mcmodel=large`/kernel model, stack protector policy, `-fno-pic` as appropriate).
+- Allocator integration for a kernel module uses `FTL_ALLOC_FREESTANDING`, a port-supplied `PlatformHooks` (`Reserve/Commit/Decommit/Release/PageSize/WriteError`) backed by `vmalloc`/`vfree` or `alloc_pages`, and a `Heap` instance. The global `mt` allocator/thread cache is designed for user-mode threads; kernel code should use a local `Heap` or explicitly install hooks before any container allocation.
+- Thread-local TLS and pthread-based `mt.cpp` paths are not kernel-safe. Kernel/RTOS ports must avoid `ftl::mt::Thread`, TL thread caches, filesystem, sockets, reactor and user-mode scheduling; only the allocator/algorithms/containers with a local heap and scalar fallbacks are appropriate until a dedicated per-CPU kernel port is added.
+- `core/network.hpp`/`core/reactor.hpp` include POSIX socket/poll headers and are **not** kernel-ready on Linux/Android kernel; use a separate transport adapter if networking is needed in-kernel.
+- No GKI source tree, emulator or device was available; module compilation and loading are unverified on device. `Examples/kernel/Makefile` target host is x86-64 Linux only (uses `-mno-red-zone`, `-mno-sse`, `-mcmodel=kernel`).
+
+### Windows
+
+Static code paths exist: `_WIN32` branches in `sys.hpp` (Win32 file I/O, `QueryPerformanceCounter`, `GetEnvironmentVariableA`, `ExitProcess`), `allocator.cpp` (`VirtualAlloc`/`VirtualFree`), `mt.cpp` (Win32 threads/events), sockets (Winsock), and `nt.hpp` (`BCryptGenRandom`/Win32). Not verified here because MinGW/MSVC headers and SDK are unavailable.
+
+Known constraints before claiming Windows support:
+
+- `sys.hpp` includes `<windows.h>` on `_WIN32` even in freestanding mode; a Windows kernel/UMDF target needs a separate native header boundary.
+- MSVC/Clang-cl compatibility of GCC-style `__attribute__`, inline asm in `atomic.hpp`/SIMD dispatch, and `__builtin_cpu_supports` needs a compile matrix.
+- Winsock startup/teardown and IOCP backend behavior have no runtime tests in this repository pass; only the reactor backend code exists.
+- Windows 32/64-bit ABI layouts (`MtLargeHeader`, allocator headers, pointer sizes) were reviewed for 128-byte padding on 32-bit via static asserts in the allocator pass, not compiled with MSVC.
+
+### macOS / iOS / BSD
+
+- Core headers (containers/algorithms/random/time/math/entry) cross-compile for x86-64 and arm64 Darwin (minimum deployment target 10.15) in the freestanding probe. kqueue/poll/select reactor backends, `_NSGetEnviron`, `sysconf`, `mmap` and pthread code paths exist. Darwin/BSD `clock_gettime` clock IDs are set per OS in `sys.hpp`; the CLOCK_MONOTONIC libc fallback is still not runtime-tested.
+- macOS/iOS capture: `CLOCK_MONOTONIC` (Darwin id 6) via `clock_gettime` is used when raw syscalls are unavailable; on Apple Silicon the `cntvct_el0` mapping in `core/clock.hpp` needs runtime confirmation (not tested on hardware). iOS has no `fork`/`dlopen` app freedom; only single-process user-mode primitives are applicable.
+- BSD: `sys_bsd`/kqueue paths exist, but the `Errno()` declaration uses `__error()` for all BSDs; NetBSD/OpenBSD libc symbol differences must be verified against each target's headers before claiming BSD builds. `mmap` flags (`MAP_ANON` vs `MAP_ANONYMOUS`) and `mremap` availability are guarded in allocator code but not compiled here.
+
+### Emscripten / wasm32 / RTOS / embedded
+
+- Core headers pass wasm32 freestanding syntax check; Emscripten uses libc malloc hooks/POSIX paths, not raw Linux syscalls. No pthread/thread-local assumptions should be made unless the Emscripten pthread runtime is linked. AVX2 dispatch is unavailable; scalar fallback is required.
+- RTOS ports use `FTL_ENTRY_RTOS`/`FTL_DEFINE_RTOS_TASK` and `FTL_ALLOC_FREESTANDING` with `PlatformHooks`. The port must provide `Reserve/Commit/Decommit/Release/PageSize/WriteError` and TLS/pthread stubs if using SF thread wrappers; no RTOS was available for execution testing.
+- ARMv7 and RISC-V 32/64 core headers compile in the freestanding probe; `sys.hpp` has a `syscall()` fallback for other Linux architectures, and `core/clock.hpp` uses the scalar `ClockMulDivU64` path when 128-bit integers are unavailable.
+
+### Summary of gaps to close for full multi-OS claims
+
+1. Run CI/build matrix on real Windows (MSVC + MinGW), macOS (Intel/Apple Silicon), Android NDK (emulator + device, 16 KB pages), FreeBSD/NetBSD/OpenBSD, and an Android GKI kernel module harness.
+2. Add a dedicated kernel/RTOS allocator backend (`FTL_ALLOC_FREESTANDING` + local `Heap`, no TLS/pthread/global mt cache) and a socket/transport abstraction for kernel builds.
+3. Add per-BSD errno and mmap/clock backends and compile-time checks in `Tools/platform_matrix.sh` once sysroots are available.
+4. Add target-specific SIMD/atomic backends where needed (ARM NEON is not currently a separate backend; scalar fallback is correct but slower).
+
+## 10. Extreme FTL-vs-STL benchmark suite (v0.3.0)
+
+Source: `Tests/Bench/` (`BenchMain`, `BenchHarness`, `BenchHft`, `BenchHighload`, `BenchGfx`, `BenchGui`, `BenchDrivers`, `BenchTorture`, `BenchSf`), driven by `Tools/run_extreme_matrix.sh` and summarized with `Tools/summarize_bench.py`. 33 cases: HFT 5, highload 6, gfx 6, GUI 3, drivers 4, torture 8 and SF matrix 1. Every case uses identical inputs, RNG/logical work and `ops`, requires bit-identical checksums, reports median ns/op over 7 trials with p50/p99/p99.9/max (plus per-op tails where applicable), and alternates FTL/STL trial order (ABBA).
+
+Host: AMD Ryzen 9 7845HX, Linux x86-64, GCC 16.2.1 / Clang 23.1.6, strict warnings, `-fno-exceptions -fno-rtti`, `-O3 -DNDEBUG`, 7 trials, pinned CPU 23, one noisy host. Ratio = STL median / FTL median (>1 = FTL faster).
+
+| Case | GCC ns/op FTL / STL / × | Clang ns/op FTL / STL / × |
+|---|---:|---:|
+| `hft_l2_l3_orderbook` | 27.785 / 33.721 / 1.214× | 25.927 / 32.828 / 1.266× |
+| `hft_itch_wire_codec` | 25.745 / 26.461 / 1.028× | 37.510 / 35.483 / 0.946× |
+| `hft_spsc_mpsc_ring` | 3.462 / 3.238 / 0.935× | 5.373 / 5.290 / 0.984× |
+| `hft_clock_latency` | 12.606 / 25.469 / 2.020× | 18.604 / 34.571 / 1.858× |
+| `hft_cancel_storm` | 6.243 / 9.042 / 1.448× | 12.094 / 17.851 / 1.476× |
+| `hl_sharded_sessions_ttl` | 12.881 / 18.295 / 1.420× | 18.235 / 25.533 / 1.400× |
+| `hl_rate_limiter_sliding` | 11.706 / 19.869 / 1.697× | 29.010 / 35.823 / 1.235× |
+| `hl_http_router_parser` | 388.812 / 663.073 / 1.705× | 400.508 / 699.288 / 1.746× |
+| `hl_json_kv_log_ingest` | 98.784 / 115.449 / 1.169× | 127.441 / 150.780 / 1.183× |
+| `hl_economy_orderbook` | 48.823 / 66.973 / 1.372× | 44.373 / 67.543 / 1.522× |
+| `hl_session_storm` | 14.795 / 22.048 / 1.490× | 15.799 / 25.591 / 1.620× |
+| `gfx_transform_soa_1m` | 0.463 / 1.443 / 3.118× | 0.475 / 1.173 / 2.470× |
+| `gfx_vertex_skinning` | 8.266 / 9.501 / 1.149× | 8.166 / 10.772 / 1.319× |
+| `gfx_bvh_frustum_cull` | 28.714 / 59.021 / 2.055× | 26.935 / 62.450 / 2.319× |
+| `gfx_software_tile_raster` | 155.867 / 655.114 / 4.203× | 164.259 / 286.499 / 1.744× |
+| `gfx_particle_depth_sort` | 2.670 / 6.456 / 2.418× | 2.740 / 6.377 / 2.327× |
+| `gfx_ecs_archetype_churn` | 3.211 / 3.224 / 1.004× | 2.507 / 3.321 / 1.324× |
+| `gui_layout_dirty_tree` | 4.622 / 6.217 / 1.345× | 5.312 / 7.063 / 1.330× |
+| `gui_drawlist_batch` | 21.263 / 37.053 / 1.743× | 24.438 / 44.001 / 1.801× |
+| `gui_text_glyph_cache` | 29.373 / 51.065 / 1.739× | 34.655 / 61.365 / 1.771× |
+| `drv_bitmap_page_alloc` | 4.884 / 5.006 / 1.025× | 5.216 / 5.147 / 0.987× |
+| `drv_dma_desc_ring` | 134.643 / 163.302 / 1.213× | 142.922 / 146.014 / 1.022× |
+| `drv_irq_safe_log` | 1.453 / 1.711 / 1.178× | 1.452 / 1.451 / 0.999× |
+| `drv_strict_freestanding` | 45.181 / 62.694 / 1.388× | 54.689 / 56.290 / 1.029× |
+| `torture_hash_collision_tombstone` | 9.246 / 12.549 / 1.357× | 5.881 / 12.806 / 2.178× |
+| `torture_hash_random_churn` | 20.707 / 24.197 / 1.169× | 19.641 / 23.806 / 1.212× |
+| `torture_vector_churn_nontrivial` | 3.621 / 3.732 / 1.031× | 1.663 / 1.851 / 1.113× |
+| `torture_string_sso_heap_mix` | 124.387 / 134.377 / 1.080× | 119.351 / 130.874 / 1.097× |
+| `torture_sort_adversarial` | 7.037 / 21.560 / 3.064× | 6.718 / 22.548 / 3.356× |
+| `torture_cache_murder` | 8.527 / 8.486 / 0.995× | 8.074 / 8.075 / 1.000× |
+| `torture_mutex_atomic_contention` | 491.551 / 484.210 / 0.985× | 478.847 / 486.971 / 1.017× |
+| `torture_alloc_fragmentation` | 12.247 / 16.332 / 1.334× | 13.664 / 17.520 / 1.282× |
+| `torture_sf_matrix` | 11.537 / 23.196 / 2.011× | 13.880 / 23.705 / 1.708× |
+
+**Summary:**
+- GCC O3: 30/33 wins, mean **1.579x**, geomean 1.465x, min 0.935x, max 4.203x. Clang O3: 29/33 wins, mean **1.504x**, geomean 1.426x, min 0.946x, max 3.356x.
+- GCC `-O3 -flto`: 30/33 wins, mean **1.590x**, geomean 1.476x, min 0.950x, max 4.357x.
+- Size builds: GCC `-Os -flto` 30/33 wins, mean **1.507x**, geomean 1.399x; Clang `-Oz -flto` 28/33 wins, mean **1.667x**, geomean 1.493x.
+- SF tiers (GCC): LIGHT 29/33 wins mean **1.557x**, MEDIUM 30/33 **1.547x**, HARD 29/33 **1.560x**; Clang HARD 29/33 **1.468x**. HARD `torture_sf_matrix` is 0.397x GCC / 0.429x Clang - expected Hard-check cost vs unchecked STL; core/LIGHT/MEDIUM win that case 1.7-2.0x.
+- ASan+UBSan smoke (7 representative cases) and TSan smoke (4 concurrency cases) complete with `checksums=OK`; sanitizer ratios are diagnostic only, not performance gates. Freestanding probe passes GCC and Clang.
+
+**Fairness and honesty notes:**
+- STL references are idiomatic (`std::sort`, `std::unordered_map`, plain scalar loops). FTL's public API contributes the integral `ftl::Sort` MSD/LSD radix fast path (accepted by review as a real public feature); for HFT/Gfx hot loops the AVX2/SSE kernels in `Tests/Bench/BenchGfx.cpp` (`HasAvx2()` runtime dispatch, scalar fallback) are benchmark-local hand-vectorized reference paths, not calls to a public FTL SIMD API, and are documented as such. Both sides sort/transform the same input and must produce identical checksums; non-integral sort falls back to FTL introsort. `gui_layout_dirty_tree` now uses the same implicit ternary tree representation (flat `vector` with `node*3+1` indexing) on both sides.
+- Shared implementations avoid artificial asymmetry: one generic JSON parser (`HlParseJsonGeneric`) for both sides, slicing-by-8 CRC32 on both sides, equivalent bitmap/IRQ ordering, direct wire encode/decode on both sides, same `std::thread` harness for ring tests, explicit acquire/release STL atomics in the IRQ case, STL levels use `std::vector`, skinning uses matching FP order.
+- Near-parity control workloads (same atomic/memory primitive on both sides: lock-free rings, mutex/futex contention, cache pointer chase, bitmap, IRQ log, wire codec) land around 0.95-1.05x and can swing across 1.0x on a noisy host; `hft_l2_l3_orderbook`/`torture_cache_murder` single-case reruns also fluctuate. Strict freestanding codec is compiler-dependent (1.029x Clang / 1.388x GCC) rather than parity. No artificial work is added to make either side lose.
+- Whole-suite thresholds in `run_extreme_matrix.sh` require arithmetic mean >=1.5x for speed/size/LTO phases; individual parity controls are reported honestly with min/max and tails.

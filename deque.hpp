@@ -284,7 +284,7 @@ public:
         DebugTouch("operator[]");
         if constexpr (kBoundsChecks) {
             if (index >= size_) {
-                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-15",
+                FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-15R",
                     "Deque index out of range.", "Индекс Deque вне диапазона.");
                 return detail::OutOfBoundsConstSink<T>();
             }

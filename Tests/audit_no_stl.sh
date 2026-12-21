@@ -4,7 +4,11 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 FILES=$(find . -type f \( -name '*.hpp' -o -name '*.cpp' \) \
-    -not -path './Tests/*' -not -path './.git/*' | sort)
+    -not -path './Tests/*' -not -path './Bridge/*' -not -path './.git/*' | sort)
+if grep -RInE '#[[:space:]]*include[[:space:]]*[<"].*(Bridge/|StlBridge)' $FILES; then
+    echo "FAIL: library/application code includes the opt-in Bridge header" >&2
+    exit 1
+fi
 
 if grep -n 'std::' $FILES; then
     echo "FAIL: std:: found in library files" >&2

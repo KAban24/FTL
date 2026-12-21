@@ -18,6 +18,8 @@
 #include "config.hpp"
 #include "contract.hpp"
 #include "diagnostics.hpp"
+#include "containment.hpp"
+#include "forensics.hpp"
 #include "checks.hpp"
 #include "alloc.hpp"
 #include "ptr.hpp"
