@@ -561,7 +561,9 @@ Result SortFtlOptimized() {
     ftl::vector<std::uint64_t> v;
     (void)v.resize(kSortN);
     std::memcpy(v.data(), pat.data(), kSortN * sizeof(std::uint64_t));
-    ftl::Sort(v.data(), v.size());
+    ftl::vector<std::uint64_t> tmp;
+    (void)tmp.resize(kSortN);
+    ftl::RadixSortLsd(v.data(), v.size(), tmp.data(), tmp.size());
     auto t1 = Clock::now();
     return {Mix(v[0], v[kSortN / 2] ^ v[kSortN - 1]), kSortN, NowDiffNs(t0, t1)};
 }

@@ -598,7 +598,8 @@ inline void RadixSortIntegral(T* data, unsigned count) {
     bool nonIncreasing = true;
     Key minimumKey = Traits::Map(data[0]);
     Key maximumKey = minimumKey;
-    for (unsigned i = 1; i < count; ++i) {
+    unsigned i = 1;
+    for (; i < count && (nonDecreasing || nonIncreasing); ++i) {
         const T prev = data[i - 1];
         const T curr = data[i];
         if (prev < curr) {
@@ -607,6 +608,15 @@ inline void RadixSortIntegral(T* data, unsigned count) {
             nonDecreasing = false;
         }
         const Key key = Traits::Map(curr);
+        if (key < minimumKey) {
+            minimumKey = key;
+        }
+        if (key > maximumKey) {
+            maximumKey = key;
+        }
+    }
+    for (; i < count; ++i) {
+        const Key key = Traits::Map(data[i]);
         if (key < minimumKey) {
             minimumKey = key;
         }
@@ -708,8 +718,12 @@ constexpr void IntroSort(T* data, AlgoSize count) {
     IntroSort(data, count, algo_detail::Less{});
 }
 
+template <typename T>
+constexpr void Sort(T* data, AlgoSize count);
+
 // 8-bit LSD radix sort for integral types using caller-provided scratch buffer.
-// Falls back to default Sort when scratch is null or smaller than count.
+// Computes all byte histograms in a single pass and guards against overlap.
+// Falls back to default Sort when scratch is null, smaller than count, or overlaps.
 template <typename T>
 inline void RadixSortLsd(T* data, AlgoSize count, T* scratch, AlgoSize scratchCount) {
     if (data == nullptr || count < 2) {
@@ -720,45 +734,60 @@ inline void RadixSortLsd(T* data, AlgoSize count, T* scratch, AlgoSize scratchCo
         return;
     } else {
         if (scratch == nullptr || scratchCount < count ||
-            count > static_cast<AlgoSize>(~0u)) {
+            count > static_cast<AlgoSize>(~0u) ||
+            count > static_cast<AlgoSize>(-1) / sizeof(T)) {
+            Sort(data, count);
+            return;
+        }
+        const auto dataAddr = reinterpret_cast<UintPtr>(data);
+        const auto scratchAddr = reinterpret_cast<UintPtr>(scratch);
+        const AlgoSize bytes = count * sizeof(T);
+        const bool overlaps =
+            (dataAddr >= scratchAddr && dataAddr - scratchAddr < bytes) ||
+            (scratchAddr >= dataAddr && scratchAddr - dataAddr < bytes);
+        if (overlaps) {
             Sort(data, count);
             return;
         }
         using Traits = algo_detail::RadixKeyTraits<T>;
         using Key = typename Traits::Key;
-        constexpr unsigned kBits = static_cast<unsigned>(sizeof(Key) * 8u);
+        constexpr unsigned kPasses = static_cast<unsigned>(sizeof(Key));
+        AlgoSize counts[kPasses][256] = {};
+        for (AlgoSize i = 0; i < count; ++i) {
+            const Key key = Traits::Map(data[i]);
+            for (unsigned p = 0; p < kPasses; ++p) {
+                ++counts[p][(key >> (p * 8u)) & 0xFFu];
+            }
+        }
         T* src = data;
         T* dst = scratch;
-        unsigned passes = 0;
-        for (unsigned shift = 0; shift < kBits; shift += 8u) {
-            AlgoSize counts[256] = {};
-            for (AlgoSize i = 0; i < count; ++i) {
-                ++counts[(Traits::Map(src[i]) >> shift) & 0xFFu];
-            }
+        unsigned executedPasses = 0;
+        for (unsigned p = 0; p < kPasses; ++p) {
             bool singleBucket = false;
             AlgoSize sum = 0;
             for (unsigned b = 0; b < 256u; ++b) {
-                const AlgoSize c = counts[b];
+                const AlgoSize c = counts[p][b];
                 if (c == count) {
                     singleBucket = true;
                     break;
                 }
-                counts[b] = sum;
+                counts[p][b] = sum;
                 sum += c;
             }
             if (singleBucket) {
                 continue;
             }
+            const unsigned shift = p * 8u;
             for (AlgoSize i = 0; i < count; ++i) {
-                dst[counts[(Traits::Map(src[i]) >> shift) & 0xFFu]++] = src[i];
+                dst[counts[p][(Traits::Map(src[i]) >> shift) & 0xFFu]++] = src[i];
             }
             T* tmp = src;
             src = dst;
             dst = tmp;
-            ++passes;
+            ++executedPasses;
         }
-        if ((passes & 1u) != 0u) {
-            ftl::mem::Copy(data, src, count * sizeof(T));
+        if ((executedPasses & 1u) != 0u) {
+            ftl::mem::Copy(data, src, bytes);
         }
     }
 }
