@@ -89,7 +89,7 @@ public:
         return static_cast<Uint32>(nextU64() >> 32u);
     }
 
-    // Unbiased inclusive range [low, high] using 128-bit high multiply.
+    // Unbiased inclusive range [low, high] using Lemire's rejection method.
     Uint64 range(Uint64 low, Uint64 high) noexcept {
         if (high <= low) {
             return low;
@@ -99,7 +99,24 @@ public:
             return nextU64();
         }
         const Uint64 bound = span + 1ULL;
-        return low + math::mulHighU64(nextU64(), bound);
+        const Uint64 threshold = (0ULL - bound) % bound;
+        for (;;) {
+            const Uint64 x = nextU64();
+#if defined(__SIZEOF_INT128__)
+            const math::u128_t prod =
+                static_cast<math::u128_t>(x) * static_cast<math::u128_t>(bound);
+            const Uint64 lo = static_cast<Uint64>(prod);
+            if (lo >= threshold) {
+                return low + static_cast<Uint64>(prod >> 64u);
+            }
+#else
+            const Uint64 hi = math::mulHighU64(x, bound);
+            const Uint64 lo = x * bound;
+            if (lo >= threshold) {
+                return low + hi;
+            }
+#endif
+        }
     }
 
     void fill(void* out, Size bytes) noexcept {

@@ -109,8 +109,12 @@ constexpr Size alignUp(Size value, Size alignment) noexcept {
     if (alignment <= 1u) {
         return value;
     }
-    const Size mask = alignment - 1u;
-    const Size rem = value & mask;
+    if (isPowerOf2(alignment)) {
+        const Size mask = alignment - 1u;
+        const Size rem = value & mask;
+        return rem == 0 ? value : (value + (alignment - rem));
+    }
+    const Size rem = value % alignment;
     return rem == 0 ? value : (value + (alignment - rem));
 }
 
@@ -118,11 +122,18 @@ constexpr Size alignDown(Size value, Size alignment) noexcept {
     if (alignment <= 1u) {
         return value;
     }
-    return value & ~(alignment - 1u);
+    if (isPowerOf2(alignment)) {
+        return value & ~(alignment - 1u);
+    }
+    return value - (value % alignment);
 }
 
 constexpr bool isAligned(Size value, Size alignment) noexcept {
-    return alignment <= 1u || (value & (alignment - 1u)) == 0;
+    if (alignment <= 1u) {
+        return true;
+    }
+    return isPowerOf2(alignment) ? ((value & (alignment - 1u)) == 0)
+                                 : ((value % alignment) == 0);
 }
 
 // Memory & compiler barriers (safe in both kernel and hosted usermode tests).

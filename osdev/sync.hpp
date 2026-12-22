@@ -283,8 +283,8 @@ public:
 
     void writeBegin() noexcept {
         const Uint64 s = seq_.load(memOrder::relaxed);
-        seq_.store(s + 1u, memOrder::release);
-        acquireBarrier();
+        seq_.store(s + 1u, memOrder::relaxed);
+        releaseBarrier();
     }
 
     void writeEnd() noexcept {

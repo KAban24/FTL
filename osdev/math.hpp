@@ -470,10 +470,21 @@ inline double log(double x) noexcept {
     if (isInf(x)) {
         return x;
     }
-    // Extract binary exponent so m in [1, 2)
+    // Extract binary exponent so m in [1, 2) (handles subnormals accurately).
     Uint64 bits = doubleBits(x);
-    const Int64 exp2 = static_cast<Int64>((bits >> 52u) & 0x7FFULL) - 1023;
-    bits = (bits & 0x000FFFFFFFFFFFFFULL) | (1023ULL << 52u);
+    Int64 exp2 = static_cast<Int64>((bits >> 52u) & 0x7FFULL) - 1023;
+    if (exp2 == -1023) {
+        // Subnormal: normalize by shifting mantissa left until implicit bit appears.
+        Uint64 mant = bits & 0x000FFFFFFFFFFFFFULL;
+        while ((mant & (1ULL << 52u)) == 0) {
+            mant <<= 1u;
+            --exp2;
+        }
+        exp2 += 1; // Exponent bias for subnormals is -1022, not -1023.
+        bits = (mant & 0x000FFFFFFFFFFFFFULL) | (1023ULL << 52u);
+    } else {
+        bits = (bits & 0x000FFFFFFFFFFFFFULL) | (1023ULL << 52u);
+    }
     const double m = bitsToDouble(bits);
     const double t = (m - 1.0) / (m + 1.0);
     const double t2 = t * t;

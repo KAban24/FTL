@@ -161,6 +161,9 @@ public:
             bTicks = baseTicks_;
             bNs = baseNs_;
         } while (seq_.readRetry(s));
+        if (currentTicks <= bTicks) {
+            return bNs;
+        }
         return bNs + source_.ticksToNs(currentTicks - bTicks);
     }
 

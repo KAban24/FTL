@@ -280,15 +280,26 @@ public:
         if (bitmap_ == nullptr || bytes == 0) {
             return;
         }
-        const UintPtr endAddr = physAddr + bytes;
-        const UintPtr first = physAddr < basePhys_ ? basePhys_ : physAddr;
-        const UintPtr maxEnd = basePhys_ + static_cast<UintPtr>(totalFrames_) * frameSize_;
-        const UintPtr last = endAddr > maxEnd ? maxEnd : endAddr;
-        if (first >= last) {
-            return;
+        const Size spanBytes = totalFrames_ * frameSize_;
+        Size relStart = 0;
+        Size remBytes = bytes;
+        if (physAddr >= basePhys_) {
+            const UintPtr rel = physAddr - basePhys_;
+            if (rel >= spanBytes) {
+                return;
+            }
+            relStart = static_cast<Size>(rel);
+        } else {
+            const UintPtr skip = basePhys_ - physAddr;
+            if (skip >= bytes) {
+                return;
+            }
+            remBytes = bytes - static_cast<Size>(skip);
         }
-        const Size startIdx = static_cast<Size>((first - basePhys_) / frameSize_);
-        const Size endIdx = static_cast<Size>((last - basePhys_ + frameSize_ - 1u) / frameSize_);
+        const Size maxAvail = spanBytes - relStart;
+        const Size clamped = remBytes < maxAvail ? remBytes : maxAvail;
+        const Size startIdx = relStart / frameSize_;
+        const Size endIdx = (relStart + clamped + frameSize_ - 1u) / frameSize_;
         for (Size i = startIdx; i < endIdx && i < totalFrames_; ++i) {
             if (!testBit(i)) {
                 setBit(i);
@@ -301,15 +312,26 @@ public:
         if (bitmap_ == nullptr || bytes == 0) {
             return;
         }
-        const UintPtr endAddr = physAddr + bytes;
-        const UintPtr first = physAddr < basePhys_ ? basePhys_ : physAddr;
-        const UintPtr maxEnd = basePhys_ + static_cast<UintPtr>(totalFrames_) * frameSize_;
-        const UintPtr last = endAddr > maxEnd ? maxEnd : endAddr;
-        if (first >= last) {
-            return;
+        const Size spanBytes = totalFrames_ * frameSize_;
+        Size relStart = 0;
+        Size remBytes = bytes;
+        if (physAddr >= basePhys_) {
+            const UintPtr rel = physAddr - basePhys_;
+            if (rel >= spanBytes) {
+                return;
+            }
+            relStart = static_cast<Size>(rel);
+        } else {
+            const UintPtr skip = basePhys_ - physAddr;
+            if (skip >= bytes) {
+                return;
+            }
+            remBytes = bytes - static_cast<Size>(skip);
         }
-        const Size startIdx = static_cast<Size>((first - basePhys_ + frameSize_ - 1u) / frameSize_);
-        const Size endIdx = static_cast<Size>((last - basePhys_) / frameSize_);
+        const Size maxAvail = spanBytes - relStart;
+        const Size clamped = remBytes < maxAvail ? remBytes : maxAvail;
+        const Size startIdx = (relStart + frameSize_ - 1u) / frameSize_;
+        const Size endIdx = (relStart + clamped) / frameSize_;
         for (Size i = startIdx; i < endIdx && i < totalFrames_; ++i) {
             if (testBit(i)) {
                 clearBit(i);
@@ -429,19 +451,9 @@ public:
     }
 
     bool free(void* ptr) noexcept {
-        if (ptr == nullptr || base_ == nullptr) {
-            return false;
-        }
-        const UintPtr addr = reinterpret_cast<UintPtr>(ptr);
-        const UintPtr begin = reinterpret_cast<UintPtr>(base_) + sizeof(blockHeader);
-        const UintPtr end = reinterpret_cast<UintPtr>(base_) + capacity_;
-        if (addr < begin || addr >= end || (addr % kMinAlign) != 0) {
-            return false;
-        }
-        blockHeader* hdr = reinterpret_cast<blockHeader*>(
-            static_cast<Byte*>(ptr) - sizeof(blockHeader));
-        if (hdr->magic != kUsedMagic) {
-            return false; // Double-free or corrupted header guard.
+        blockHeader* hdr = validateUsedBlock(ptr);
+        if (hdr == nullptr) {
+            return false; // Invalid, interior, forged, or double-freed pointer.
         }
         usedBytes_ -= hdr->size;
         hdr->magic = kFreeMagic;
@@ -475,12 +487,14 @@ public:
             (void)free(ptr);
             return nullptr;
         }
-        blockHeader* hdr = reinterpret_cast<blockHeader*>(
-            static_cast<Byte*>(ptr) - sizeof(blockHeader));
-        if (hdr->magic != kUsedMagic) {
+        blockHeader* hdr = validateUsedBlock(ptr);
+        if (hdr == nullptr) {
             return nullptr;
         }
         const Size alignedNew = alignUp(newBytes, kMinAlign);
+        if (alignedNew < newBytes) {
+            return nullptr; // Overflow guard.
+        }
         if (hdr->size >= alignedNew) {
             return ptr;
         }
@@ -511,6 +525,30 @@ private:
         Uint32 magic = 0;
         Uint32 pad = 0;
     };
+
+    blockHeader* validateUsedBlock(void* ptr) const noexcept {
+        if (ptr == nullptr || base_ == nullptr || head_ == nullptr) {
+            return nullptr;
+        }
+        const UintPtr addr = reinterpret_cast<UintPtr>(ptr);
+        const UintPtr begin = reinterpret_cast<UintPtr>(base_) + sizeof(blockHeader);
+        const UintPtr end = reinterpret_cast<UintPtr>(base_) + capacity_;
+        if (addr < begin || addr >= end || (addr % kMinAlign) != 0) {
+            return nullptr;
+        }
+        blockHeader* target = reinterpret_cast<blockHeader*>(
+            static_cast<Byte*>(ptr) - sizeof(blockHeader));
+        if (target->magic != kUsedMagic) {
+            return nullptr;
+        }
+        // Verify node is actually in the block list (defeats forged interior pointers).
+        for (blockHeader* cur = head_; cur != nullptr; cur = cur->next) {
+            if (cur == target) {
+                return target;
+            }
+        }
+        return nullptr;
+    }
 
     blockHeader* head_ = nullptr;
     Byte* base_ = nullptr;
