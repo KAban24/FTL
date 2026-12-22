@@ -48,7 +48,7 @@ inline constexpr Uint64 SecondsToNanos(Uint64 seconds) noexcept {
 // вращение. Пока остаток больше YieldAfterNs — yield между pause; хвост — pause.
 // CoarseMarginNs — дополнительный запас до окна вращения.
 struct SleepParams {
-    Uint64 SpinMarginNs = 50000ull;
+    Uint64 SpinMarginNs = 65000ull;
     Uint64 YieldAfterNs = 20000ull;
     Uint64 CoarseMarginNs = 0ull;
 };
@@ -174,6 +174,37 @@ inline Uint64 FastNowNs() noexcept {
 // Вращение без системных вызовов часов; yield только при заметном остатке.
 inline void SpinUntilFast(Uint64 fastDeadlineNs,
                           const SleepParams& params) noexcept {
+    Uint64 freq = 0u;
+    const Uint64 scale = ::ftl::time::Clock::Instance().RawTickScale(freq);
+    if (scale != 0u && freq != 0u) {
+        const Uint64 fastNow = FastNowNs();
+        if (fastNow >= fastDeadlineNs) {
+            return;
+        }
+        const Uint64 remNs = fastDeadlineNs - fastNow;
+        const Uint64 remTicks =
+            ClockMulDivU64(remNs, freq, 1000000000ull);
+        const Uint64 startTick = ::ftl::time::Clock::ReadFastTicks();
+        const Uint64 endTick = SaturatingAdd(startTick, remTicks);
+        const Uint64 yieldFloorNs =
+            params.YieldAfterNs > kTinyYieldFloorNs
+                ? params.YieldAfterNs
+                : kTinyYieldFloorNs;
+        const Uint64 yieldFloorTicks =
+            ClockMulDivU64(yieldFloorNs, freq, 1000000000ull);
+        for (;;) {
+            const Uint64 tick = ::ftl::time::Clock::ReadFastTicks();
+            if (tick >= endTick) {
+                return;
+            }
+            if (endTick - tick > yieldFloorTicks) {
+                CpuRelax();
+                ftl::sys::YieldThread();
+            } else {
+                CpuRelax();
+            }
+        }
+    }
     for (;;) {
         const Uint64 now = FastNowNs();
         if (now >= fastDeadlineNs) {

@@ -360,6 +360,32 @@ public:
         return TicksToSeconds(delta);
     }
 
+    Uint64 RawTickScale(Uint64& outFreq) const noexcept {
+        for (Uint32 attempt = 0u; attempt < 64u; ++attempt) {
+            const Uint64 generation = Generation_.Load(MemoryOrder::Acquire);
+            if ((generation & 1u) != 0u) {
+                detail::ClockCpuRelax();
+                continue;
+            }
+            const Uint64 candidateScale = Scale_.Load(MemoryOrder::Relaxed);
+            const Uint64 candidateFreq =
+                FrequencyHz_.Load(MemoryOrder::Relaxed);
+            if (Generation_.Load(MemoryOrder::Acquire) != generation) {
+                continue;
+            }
+            if (candidateScale == 0u || candidateFreq == 0u) {
+                return 0u;
+            }
+            outFreq = candidateFreq;
+            return candidateScale;
+        }
+        return 0u;
+    }
+
+    static Uint64 ReadFastTicks() noexcept {
+        return detail::ReadHardwareFast();
+    }
+
 private:
     Clock() noexcept = default;
 
@@ -625,12 +651,12 @@ inline Uint64 FastNowTicks() noexcept {
 }
 
 // Calibrated hardware clock mapped to the monotonic epoch via one anchor at
-// calibration; falls back to the raw OS monotonic clock. The fast path uses a
-// single scaled counter read with no syscall; calibration is lazy and atomic.
+// calibration; falls back to the raw OS monotonic clock. Uses the lock-free
+// seqlock + unserialized counter fast path (no syscall, no lfence stall).
 // Калиброванные аппаратные часы, привязанные к эпохе monotonic одним якорем;
-// быстрый путь — одно чтение счётчика без syscall, фолбэк — сырые часы ОС.
+// быстрый путь — seqlock + rdtsc без syscall и без тормоза lfence.
 inline Uint64 FastNowNs() noexcept {
-    return Clock::Instance().NowNs();
+    return Clock::Instance().MappedNowNs();
 }
 
 } // namespace ftl::time

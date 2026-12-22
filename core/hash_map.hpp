@@ -219,7 +219,11 @@ public:
             T(ConvertEntryArg<T>(ftl::Forward<Arg>(argument)));
         engaged_ = true;
         if constexpr (ftl::IsLValueReference<Arg&&>::value &&
-                      CopyStateCheckableV<T>) {
+                      CopyStateCheckableV<T> &&
+                      ftl::IsSameV<
+                          typename ftl::RemoveConst<
+                              typename ftl::RemoveReference<Arg>::Type>::Type,
+                          T>) {
             if (!CopyStateOk(static_cast<const T&>(argument), *object)) {
                 Reset();
                 return false;
@@ -999,6 +1003,13 @@ private:
         Size Capacity = 0;
     };
 
+    static Size StatesByteOffset(Size capacity) noexcept {
+        const Size entriesBytes = capacity * sizeof(Entry);
+        constexpr Size kAlign = alignof(Uint64);
+        const Size rem = entriesBytes & (kAlign - 1u);
+        return rem == 0u ? entriesBytes : entriesBytes + (kAlign - rem);
+    }
+
     bool AllocateTables(Size newCapacity, Entry** outEntries,
                         Uint64** outStates) noexcept {
         if (newCapacity > kInvalidIndex / sizeof(Entry)) {
@@ -1008,16 +1019,25 @@ private:
         if (words > kInvalidIndex / sizeof(Uint64)) {
             return false;
         }
-        Entry* newEntries = core_detail::AllocStorage<Entry>(newCapacity);
-        if (newEntries == nullptr) {
+        const Size entriesBytes = newCapacity * sizeof(Entry);
+        constexpr Size kAlign = alignof(Uint64);
+        if (entriesBytes > kInvalidIndex - (kAlign - 1u)) {
             return false;
         }
-        Uint64* newStates = core_detail::AllocStorage<Uint64>(words);
-        if (newStates == nullptr) {
-            core_detail::FreeStorage(newEntries);
+        const Size statesOffset = StatesByteOffset(newCapacity);
+        const Size statesBytes = words * sizeof(Uint64);
+        if (statesOffset > kInvalidIndex - statesBytes) {
             return false;
         }
-        ftl::mem::Zero(newStates, words * sizeof(Uint64));
+        const Size totalBytes = statesOffset + statesBytes;
+        unsigned char* raw = static_cast<unsigned char*>(
+            core_detail::AllocStorage<unsigned char>(totalBytes));
+        if (raw == nullptr) {
+            return false;
+        }
+        Entry* newEntries = reinterpret_cast<Entry*>(raw);
+        Uint64* newStates = reinterpret_cast<Uint64*>(raw + statesOffset);
+        ftl::mem::Zero(newStates, statesBytes);
         *outEntries = newEntries;
         *outStates = newStates;
         return true;
@@ -1047,7 +1067,6 @@ private:
                 }
             }
             core_detail::FreeStorage(entries_);
-            core_detail::FreeStorage(states_);
         }
         entries_ = newEntries;
         states_ = newStates;
@@ -1089,9 +1108,6 @@ private:
     void DiscardInsertTables(InsertPreparation& preparation) noexcept {
         if (preparation.Entries != nullptr) {
             core_detail::FreeStorage(preparation.Entries);
-        }
-        if (preparation.States != nullptr) {
-            core_detail::FreeStorage(preparation.States);
         }
         preparation.Entries = nullptr;
         preparation.States = nullptr;
@@ -1219,9 +1235,6 @@ private:
                 }
             }
             core_detail::FreeStorage(entries_);
-        }
-        if (states_ != nullptr) {
-            core_detail::FreeStorage(states_);
         }
         entries_ = nullptr;
         states_ = nullptr;

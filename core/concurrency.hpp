@@ -1272,7 +1272,11 @@ public:
     }
 
 private:
+#if defined(FTL_NO_TLS)
+    inline static ThreadPool* CurrentPool_ = nullptr;
+#else
     inline static thread_local ThreadPool* CurrentPool_ = nullptr;
+#endif
 
     bool IsIdleNow() const noexcept {
         Mut_.lock();
@@ -1756,7 +1760,11 @@ public:
     }
 
 private:
+#if defined(FTL_NO_TLS)
+    inline static pool* CurrentPool_ = nullptr;
+#else
     inline static thread_local pool* CurrentPool_ = nullptr;
+#endif
 
     static Uint32 ResolveWidth(Uint32 requested) noexcept {
         if (requested == 0u) {

@@ -59,6 +59,7 @@ private:
 
     mutable ftl::mt::Mutex Lock_;
     mutable ftl::mt::Atomic<u64> FrequencyHz_;
+    mutable ftl::mt::Atomic<u64> Scale_;
     mutable ftl::mt::Atomic<u64> OverheadTicks_;
     mutable ftl::mt::Atomic<u64> CalibrationNs_;
     mutable ftl::mt::Atomic<u64> SpreadPpm_;

@@ -59,6 +59,45 @@ void BusyWaitUntilSteadyNs(u64 targetNs) noexcept {
     }
 }
 
+u64 ReadHardwareFast() noexcept {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    return static_cast<u64>(__rdtsc());
+#elif (defined(__GNUC__) || defined(__clang__)) && \
+    (defined(__x86_64__) || defined(__i386__))
+    u32 lo = 0;
+    u32 hi = 0;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi) :: "memory");
+    return (static_cast<u64>(hi) << 32) | static_cast<u64>(lo);
+#elif (defined(__GNUC__) || defined(__clang__)) && \
+    (defined(__aarch64__) || defined(__arm64__))
+    u64 value = 0;
+    __asm__ __volatile__("mrs %0, cntvct_el0" : "=r"(value) :: "memory");
+    return value;
+#else
+    return ReadHardwareSerialized();
+#endif
+}
+
+constexpr u32 kClockScaleShift = 40u;
+
+u64 ComputeScale(u64 frequencyHz) noexcept {
+    if (frequencyHz < 1000u || frequencyHz > 1000000000000ull) {
+        return 0u;
+    }
+#if defined(__SIZEOF_INT128__)
+    __extension__ typedef unsigned __int128 U128;
+    const U128 numerator =
+        static_cast<U128>(1000000000ull) << kClockScaleShift;
+    const U128 scale = numerator / static_cast<U128>(frequencyHz);
+    if (scale == 0u || scale > static_cast<U128>(~static_cast<u64>(0))) {
+        return 0u;
+    }
+    return static_cast<u64>(scale);
+#else
+    return 0u;
+#endif
+}
+
 u64 MulDivU64(u64 value, u64 numerator, u64 denominator) noexcept {
     if (denominator == 0) {
         return 0;
@@ -73,6 +112,19 @@ u64 MulDivU64(u64 value, u64 numerator, u64 denominator) noexcept {
            static_cast<u64>((static_cast<double>(remainder) * numerator) /
                             static_cast<double>(denominator));
 #endif
+}
+
+u64 TicksToNsScaled(u64 ticks, u64 scale, u64 frequencyHz) noexcept {
+#if defined(__SIZEOF_INT128__)
+    if (scale != 0u) {
+        __extension__ typedef unsigned __int128 U128;
+        return static_cast<u64>(
+            (static_cast<U128>(ticks) * scale) >> kClockScaleShift);
+    }
+#else
+    (void)scale;
+#endif
+    return MulDivU64(ticks, 1000000000ull, frequencyHz);
 }
 
 constexpr u32 kFlagCalibrated = 1u << 0;
@@ -97,6 +149,7 @@ void SortRates(double* rates, u32 count) noexcept {
 HwClock::HwClock() noexcept
     : Lock_(),
       FrequencyHz_(0),
+      Scale_(0),
       OverheadTicks_(0),
       CalibrationNs_(0),
       SpreadPpm_(0),
@@ -223,6 +276,7 @@ bool HwClock::CalibrateLocked(u32 rounds, u32 intervalMicros) const noexcept {
     }
 
     FrequencyHz_.store(frequency, ftl::mt::MemoryOrder::Relaxed);
+    Scale_.store(ComputeScale(frequency), ftl::mt::MemoryOrder::Relaxed);
     OverheadTicks_.store(overhead, ftl::mt::MemoryOrder::Relaxed);
     CalibrationNs_.store(calibrationElapsedNs, ftl::mt::MemoryOrder::Relaxed);
     SpreadPpm_.store(spreadPpm, ftl::mt::MemoryOrder::Relaxed);
@@ -306,9 +360,13 @@ u64 HwClock::NowNs() const noexcept {
     }
     const u32 flags = Flags_.load(ftl::mt::MemoryOrder::Acquire);
     if ((flags & kFlagHardware) != 0) {
-        const u64 frequency = FrequencyHz_.load(ftl::mt::MemoryOrder::Relaxed);
-        const u64 ticks = ReadHardwareSerialized();
-        return MulDivU64(ticks, 1000000000ull, frequency);
+        const u64 scale = Scale_.load(ftl::mt::MemoryOrder::Relaxed);
+        const u64 ticks = ReadHardwareFast();
+        if (scale != 0u) {
+            return TicksToNsScaled(ticks, scale, 0u);
+        }
+        return TicksToNsScaled(ticks, 0u,
+                               FrequencyHz_.load(ftl::mt::MemoryOrder::Relaxed));
     }
     return SteadyNowNs();
 }
@@ -316,8 +374,9 @@ u64 HwClock::NowNs() const noexcept {
 u64 HwClock::TicksToNs(u64 ticks) const noexcept {
     EnsureCalibrated();
     if ((Flags_.load(ftl::mt::MemoryOrder::Acquire) & kFlagHardware) != 0) {
-        return MulDivU64(ticks, 1000000000ull,
-                         FrequencyHz_.load(ftl::mt::MemoryOrder::Relaxed));
+        return TicksToNsScaled(ticks,
+                               Scale_.load(ftl::mt::MemoryOrder::Relaxed),
+                               FrequencyHz_.load(ftl::mt::MemoryOrder::Relaxed));
     }
     return ticks;
 }
