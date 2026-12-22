@@ -1,10 +1,11 @@
 #pragma once
 
-// FTL OSDev toolkit (EXPERIMENTAL).
-// Minimal-overhead, zero-syscall, zero-CRT freestanding building blocks for
-// kernel and bare-metal prototypes. API may change without compatibility shims.
-// Экспериментальный набор для OSDev/ядра без сисколлов, CRT и аллокаций кучи.
+// FTL OSDev toolkit — full freestanding bare-metal / kernel foundation.
+// Zero syscalls, zero CRT, zero exceptions, zero RTTI, zero heap dependencies.
+// Compiles cleanly with -ffreestanding -fno-exceptions -fno-rtti -nostdlib.
 
+#include "config.hpp"
+#include "math.hpp"
 #include "allocator.hpp"
 #include "sync.hpp"
 #include "timer.hpp"
@@ -15,5 +16,6 @@
 namespace ftl::osdev {
 
 inline constexpr bool kExperimental = true;
+inline constexpr const char* kVersion = "0.6.0-osdev";
 
 } // namespace ftl::osdev

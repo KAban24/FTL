@@ -1,9 +1,14 @@
 #pragma once
 
-// Experimental freestanding bump and fixed-pool allocators for OSDev / bare-metal.
-// Zero syscalls, zero CRT, zero heap dependencies. Caller supplies backing storage.
+// Freestanding OSDev allocators (zero syscalls, zero CRT, zero heap dependencies).
+// Includes:
+//   - bumpAllocator (+ save/restore & RAII arenaScope)
+//   - poolAllocator (fixed-size O(1) free-list pool)
+//   - pageFrameAllocator (bitmap Physical Memory Manager / PMM)
+//   - freeListAllocator (general-purpose coalescing kernel heap)
 
 #include "../types.hpp"
+#include "config.hpp"
 
 namespace ftl::osdev {
 
@@ -21,6 +26,12 @@ public:
     }
 
     void reset() noexcept { offset_ = 0; }
+    Size save() const noexcept { return offset_; }
+    void restore(Size savedOffset) noexcept {
+        if (savedOffset <= offset_) {
+            offset_ = savedOffset;
+        }
+    }
 
     [[nodiscard]] void* alloc(Size bytes, Size alignment = 16) noexcept {
         if (base_ == nullptr || bytes == 0) {
@@ -59,6 +70,19 @@ private:
     Byte* base_ = nullptr;
     Size capacity_ = 0;
     Size offset_ = 0;
+};
+
+class arenaScope {
+public:
+    explicit arenaScope(bumpAllocator& arena) noexcept
+        : arena_(arena), saved_(arena.save()) {}
+    ~arenaScope() noexcept { arena_.restore(saved_); }
+    arenaScope(const arenaScope&) = delete;
+    arenaScope& operator=(const arenaScope&) = delete;
+
+private:
+    bumpAllocator& arena_;
+    Size saved_;
 };
 
 template <Size BlockSize, Size BlockCount>
@@ -141,6 +165,357 @@ private:
     alignas(16) Byte storage_[kStride * BlockCount]{};
     Size freeHead_ = kInvalid;
     Size used_ = 0;
+};
+
+// Bitmap Physical Memory Manager (PMM) for 4 KiB (or custom) page frames.
+// Caller supplies the bitmap buffer (size >= (totalFrames + 7) / 8 bytes).
+// Bit = 1 means USED/RESERVED, Bit = 0 means FREE.
+class pageFrameAllocator {
+public:
+    static constexpr UintPtr kInvalidPhys = static_cast<UintPtr>(-1);
+
+    constexpr pageFrameAllocator() noexcept = default;
+
+    // Initializes all frames as USED (safe default for boot memory maps; then
+    // call freeRange() for usable RAM regions reported by multiboot/UEFI/Limine).
+    void init(UintPtr basePhysAddr, Size totalFrames, Byte* bitmap,
+              Size bitmapBytes, Size frameSize = kPageSize,
+              bool markAllUsed = true) noexcept {
+        basePhys_ = basePhysAddr;
+        totalFrames_ = totalFrames;
+        bitmap_ = bitmap;
+        frameSize_ = frameSize == 0 ? kPageSize : frameSize;
+        const Size neededBytes = (totalFrames + 7u) / 8u;
+        if (bitmap_ == nullptr || bitmapBytes < neededBytes || totalFrames == 0) {
+            bitmap_ = nullptr;
+            totalFrames_ = 0;
+            usedFrames_ = 0;
+            return;
+        }
+        const Byte fill = markAllUsed ? static_cast<Byte>(0xFFu) : static_cast<Byte>(0x00u);
+        for (Size i = 0; i < neededBytes; ++i) {
+            bitmap_[i] = fill;
+        }
+        usedFrames_ = markAllUsed ? totalFrames : 0;
+        hint_ = 0;
+    }
+
+    [[nodiscard]] UintPtr allocFrame() noexcept {
+        if (bitmap_ == nullptr || usedFrames_ >= totalFrames_) {
+            return kInvalidPhys;
+        }
+        for (Size step = 0; step < totalFrames_; ++step) {
+            const Size idx = (hint_ + step) % totalFrames_;
+            if (!testBit(idx)) {
+                setBit(idx);
+                ++usedFrames_;
+                hint_ = (idx + 1u) % totalFrames_;
+                return basePhys_ + static_cast<UintPtr>(idx) * frameSize_;
+            }
+        }
+        return kInvalidPhys;
+    }
+
+    [[nodiscard]] UintPtr allocContiguous(Size count) noexcept {
+        if (bitmap_ == nullptr || count == 0 || count > (totalFrames_ - usedFrames_)) {
+            return kInvalidPhys;
+        }
+        Size run = 0;
+        Size runStart = 0;
+        for (Size idx = 0; idx < totalFrames_; ++idx) {
+            if (!testBit(idx)) {
+                if (run == 0) {
+                    runStart = idx;
+                }
+                ++run;
+                if (run == count) {
+                    for (Size k = 0; k < count; ++k) {
+                        setBit(runStart + k);
+                    }
+                    usedFrames_ += count;
+                    hint_ = (runStart + count) % totalFrames_;
+                    return basePhys_ + static_cast<UintPtr>(runStart) * frameSize_;
+                }
+            } else {
+                run = 0;
+            }
+        }
+        return kInvalidPhys;
+    }
+
+    bool freeFrame(UintPtr physAddr) noexcept {
+        Size idx = 0;
+        if (!addrToIndex(physAddr, idx)) {
+            return false;
+        }
+        if (!testBit(idx)) {
+            return false; // Already free (double-free guard).
+        }
+        clearBit(idx);
+        --usedFrames_;
+        if (idx < hint_) {
+            hint_ = idx;
+        }
+        return true;
+    }
+
+    bool freeContiguous(UintPtr physAddr, Size count) noexcept {
+        Size start = 0;
+        if (count == 0 || !addrToIndex(physAddr, start) || count > totalFrames_ - start) {
+            return false;
+        }
+        for (Size k = 0; k < count; ++k) {
+            if (testBit(start + k)) {
+                clearBit(start + k);
+                --usedFrames_;
+            }
+        }
+        if (start < hint_) {
+            hint_ = start;
+        }
+        return true;
+    }
+
+    void reserveRange(UintPtr physAddr, Size bytes) noexcept {
+        if (bitmap_ == nullptr || bytes == 0) {
+            return;
+        }
+        const UintPtr endAddr = physAddr + bytes;
+        const UintPtr first = physAddr < basePhys_ ? basePhys_ : physAddr;
+        const UintPtr maxEnd = basePhys_ + static_cast<UintPtr>(totalFrames_) * frameSize_;
+        const UintPtr last = endAddr > maxEnd ? maxEnd : endAddr;
+        if (first >= last) {
+            return;
+        }
+        const Size startIdx = static_cast<Size>((first - basePhys_) / frameSize_);
+        const Size endIdx = static_cast<Size>((last - basePhys_ + frameSize_ - 1u) / frameSize_);
+        for (Size i = startIdx; i < endIdx && i < totalFrames_; ++i) {
+            if (!testBit(i)) {
+                setBit(i);
+                ++usedFrames_;
+            }
+        }
+    }
+
+    void freeRange(UintPtr physAddr, Size bytes) noexcept {
+        if (bitmap_ == nullptr || bytes == 0) {
+            return;
+        }
+        const UintPtr endAddr = physAddr + bytes;
+        const UintPtr first = physAddr < basePhys_ ? basePhys_ : physAddr;
+        const UintPtr maxEnd = basePhys_ + static_cast<UintPtr>(totalFrames_) * frameSize_;
+        const UintPtr last = endAddr > maxEnd ? maxEnd : endAddr;
+        if (first >= last) {
+            return;
+        }
+        const Size startIdx = static_cast<Size>((first - basePhys_ + frameSize_ - 1u) / frameSize_);
+        const Size endIdx = static_cast<Size>((last - basePhys_) / frameSize_);
+        for (Size i = startIdx; i < endIdx && i < totalFrames_; ++i) {
+            if (testBit(i)) {
+                clearBit(i);
+                --usedFrames_;
+            }
+        }
+    }
+
+    Size totalFrames() const noexcept { return totalFrames_; }
+    Size usedFrames() const noexcept { return usedFrames_; }
+    Size freeFrames() const noexcept { return totalFrames_ - usedFrames_; }
+    Size frameSize() const noexcept { return frameSize_; }
+    UintPtr basePhys() const noexcept { return basePhys_; }
+
+private:
+    bool testBit(Size idx) const noexcept {
+        return (bitmap_[idx >> 3u] & static_cast<Byte>(1u << (idx & 7u))) != 0;
+    }
+    void setBit(Size idx) noexcept {
+        bitmap_[idx >> 3u] = static_cast<Byte>(bitmap_[idx >> 3u] | (1u << (idx & 7u)));
+    }
+    void clearBit(Size idx) noexcept {
+        bitmap_[idx >> 3u] = static_cast<Byte>(bitmap_[idx >> 3u] & ~(1u << (idx & 7u)));
+    }
+    bool addrToIndex(UintPtr physAddr, Size& outIdx) const noexcept {
+        if (bitmap_ == nullptr || physAddr < basePhys_) {
+            return false;
+        }
+        const UintPtr rel = physAddr - basePhys_;
+        if ((rel % frameSize_) != 0) {
+            return false;
+        }
+        const Size idx = static_cast<Size>(rel / frameSize_);
+        if (idx >= totalFrames_) {
+            return false;
+        }
+        outIdx = idx;
+        return true;
+    }
+
+    UintPtr basePhys_ = 0;
+    Byte* bitmap_ = nullptr;
+    Size totalFrames_ = 0;
+    Size usedFrames_ = 0;
+    Size frameSize_ = kPageSize;
+    Size hint_ = 0;
+};
+
+// General-purpose coalescing free-list kernel heap allocator (kmalloc/kfree).
+// Zero CRT, zero syscalls, 16-byte aligned headers and payloads, double-free safe.
+class freeListAllocator {
+public:
+    static constexpr Size kMinAlign = 16u;
+
+    constexpr freeListAllocator() noexcept = default;
+
+    freeListAllocator(Byte* base, Size capacity) noexcept {
+        init(base, capacity);
+    }
+
+    void init(Byte* base, Size capacity) noexcept {
+        head_ = nullptr;
+        base_ = nullptr;
+        capacity_ = 0;
+        usedBytes_ = 0;
+        if (base == nullptr || capacity < sizeof(blockHeader) + kMinAlign) {
+            return;
+        }
+        const UintPtr rawStart = reinterpret_cast<UintPtr>(base);
+        const UintPtr alignedStart = alignUp(static_cast<Size>(rawStart), kMinAlign);
+        const Size lost = static_cast<Size>(alignedStart - rawStart);
+        if (lost >= capacity || (capacity - lost) < sizeof(blockHeader) + kMinAlign) {
+            return;
+        }
+        base_ = reinterpret_cast<Byte*>(alignedStart);
+        capacity_ = alignDown(capacity - lost, kMinAlign);
+        head_ = reinterpret_cast<blockHeader*>(base_);
+        head_->size = capacity_ - sizeof(blockHeader);
+        head_->next = nullptr;
+        head_->prev = nullptr;
+        head_->magic = kFreeMagic;
+    }
+
+    [[nodiscard]] void* alloc(Size bytes) noexcept {
+        if (head_ == nullptr || bytes == 0) {
+            return nullptr;
+        }
+        const Size alignedSize = alignUp(bytes, kMinAlign);
+        if (alignedSize < bytes) {
+            return nullptr; // Overflow guard.
+        }
+        blockHeader* cur = head_;
+        while (cur != nullptr) {
+            if (cur->magic == kFreeMagic && cur->size >= alignedSize) {
+                const Size leftover = cur->size - alignedSize;
+                if (leftover >= sizeof(blockHeader) + kMinAlign) {
+                    Byte* splitAddr = reinterpret_cast<Byte*>(cur) +
+                                      sizeof(blockHeader) + alignedSize;
+                    blockHeader* split = reinterpret_cast<blockHeader*>(splitAddr);
+                    split->size = leftover - sizeof(blockHeader);
+                    split->next = cur->next;
+                    split->prev = cur;
+                    split->magic = kFreeMagic;
+                    if (cur->next != nullptr) {
+                        cur->next->prev = split;
+                    }
+                    cur->next = split;
+                    cur->size = alignedSize;
+                }
+                cur->magic = kUsedMagic;
+                usedBytes_ += cur->size;
+                return reinterpret_cast<Byte*>(cur) + sizeof(blockHeader);
+            }
+            cur = cur->next;
+        }
+        return nullptr;
+    }
+
+    bool free(void* ptr) noexcept {
+        if (ptr == nullptr || base_ == nullptr) {
+            return false;
+        }
+        const UintPtr addr = reinterpret_cast<UintPtr>(ptr);
+        const UintPtr begin = reinterpret_cast<UintPtr>(base_) + sizeof(blockHeader);
+        const UintPtr end = reinterpret_cast<UintPtr>(base_) + capacity_;
+        if (addr < begin || addr >= end || (addr % kMinAlign) != 0) {
+            return false;
+        }
+        blockHeader* hdr = reinterpret_cast<blockHeader*>(
+            static_cast<Byte*>(ptr) - sizeof(blockHeader));
+        if (hdr->magic != kUsedMagic) {
+            return false; // Double-free or corrupted header guard.
+        }
+        usedBytes_ -= hdr->size;
+        hdr->magic = kFreeMagic;
+
+        // Coalesce with next block if free.
+        if (hdr->next != nullptr && hdr->next->magic == kFreeMagic) {
+            blockHeader* nxt = hdr->next;
+            hdr->size += sizeof(blockHeader) + nxt->size;
+            hdr->next = nxt->next;
+            if (nxt->next != nullptr) {
+                nxt->next->prev = hdr;
+            }
+        }
+        // Coalesce with previous block if free.
+        if (hdr->prev != nullptr && hdr->prev->magic == kFreeMagic) {
+            blockHeader* prv = hdr->prev;
+            prv->size += sizeof(blockHeader) + hdr->size;
+            prv->next = hdr->next;
+            if (hdr->next != nullptr) {
+                hdr->next->prev = prv;
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] void* realloc(void* ptr, Size newBytes) noexcept {
+        if (ptr == nullptr) {
+            return alloc(newBytes);
+        }
+        if (newBytes == 0) {
+            (void)free(ptr);
+            return nullptr;
+        }
+        blockHeader* hdr = reinterpret_cast<blockHeader*>(
+            static_cast<Byte*>(ptr) - sizeof(blockHeader));
+        if (hdr->magic != kUsedMagic) {
+            return nullptr;
+        }
+        const Size alignedNew = alignUp(newBytes, kMinAlign);
+        if (hdr->size >= alignedNew) {
+            return ptr;
+        }
+        void* next = alloc(newBytes);
+        if (next == nullptr) {
+            return nullptr;
+        }
+        const Byte* src = static_cast<const Byte*>(ptr);
+        Byte* dst = static_cast<Byte*>(next);
+        for (Size i = 0; i < hdr->size; ++i) {
+            dst[i] = src[i];
+        }
+        (void)free(ptr);
+        return next;
+    }
+
+    Size usedBytes() const noexcept { return usedBytes_; }
+    Size capacity() const noexcept { return capacity_; }
+
+private:
+    static constexpr Uint32 kFreeMagic = 0x46524545u; // "FREE"
+    static constexpr Uint32 kUsedMagic = 0x55534544u; // "USED"
+
+    struct alignas(16) blockHeader {
+        Size size = 0;
+        blockHeader* next = nullptr;
+        blockHeader* prev = nullptr;
+        Uint32 magic = 0;
+        Uint32 pad = 0;
+    };
+
+    blockHeader* head_ = nullptr;
+    Byte* base_ = nullptr;
+    Size capacity_ = 0;
+    Size usedBytes_ = 0;
 };
 
 } // namespace ftl::osdev
