@@ -666,7 +666,7 @@ CI workflows: `.github/workflows/ci.yml` (GCC/Clang Debug/Release, CTest, quicks
 | Reactor/highload/net | `ftl::sf::net` | `reactor.hpp/.cpp`, `network.hpp/.cpp` |
 | Packet codec | `ftl::nw` | `network_codec.hpp` |
 | Crypto | `ftl::sf` | `crypto/crypto.hpp`, `crypto/*.hpp` |
-| Native/OS | `ftl::nt`, `ftl::os` | `nt.hpp/.cpp`, `os/os.hpp`, `os/error.hpp/.cpp`, `os/system.hpp/.cpp`, `os/environment.hpp/.cpp`, `os/process.hpp/.cpp`, `os/dynamic_library.hpp/.cpp`, `os/pipe.hpp/.cpp`, `os/terminal.hpp/.cpp`, `os/virtual_memory.hpp/.cpp` |
+| Native/OS | `ftl::nt`, `ftl::os`, `ftl::osdev` | `nt.hpp/.cpp`, `os/os.hpp`, `os/*.hpp/.cpp`, `osdev/osdev.hpp` (**experimental** zero-syscall bare-metal kit: `bumpAllocator`, `poolAllocator`, `spinlock`/`mmio`/`portIo`, `tickTimer`, `rng`, cooperative `scheduler`, `ramFs`) |
 | Utilities | `ftl::random<T>`, `ftl::rng`, `ftl::conv`, `ftl::time` | `random.hpp`, `convert.hpp`, `time.hpp` |
 | Console/FS/mmap | `ftl`, `ftl::fs` | `console.hpp/.cpp`, `filesystem.hpp/.cpp`, `mmap.hpp/.cpp` |
 | Site | — | `site/` (92-page bilingual EN/RU docs, benchmarks, 3D lab, roadmap, community, FTL HTTP server on core `ftl::net::HighloadServer`, zero comments, no external CDN) |
