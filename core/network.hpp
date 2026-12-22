@@ -2660,9 +2660,15 @@ struct WorkerCounters {
         counter.fetch_add(amount, ftl::MemoryOrder::Relaxed);
     }
     void Sub(ftl::Atomic<u64>& counter, u64 amount = 1) noexcept {
-        const u64 current = counter.Load(ftl::MemoryOrder::Relaxed);
-        counter.Store(current >= amount ? current - amount : 0,
-                      ftl::MemoryOrder::Relaxed);
+        u64 current = counter.Load(ftl::MemoryOrder::Relaxed);
+        for (;;) {
+            const u64 next = current >= amount ? current - amount : 0;
+            if (counter.CompareExchangeWeak(current, next,
+                                            ftl::MemoryOrder::Relaxed,
+                                            ftl::MemoryOrder::Relaxed)) {
+                return;
+            }
+        }
     }
     void AcceptedOne() noexcept { Add(Accepted); }
     void ClosedOne() noexcept { Add(Closed); }
@@ -4021,7 +4027,8 @@ private:
     }
 
     void AcceptLoop() noexcept {
-        for (;;) {
+        static constexpr u32 kMaxAcceptBatch = 256u;
+        for (u32 acceptedCount = 0; acceptedCount < kMaxAcceptBatch; ++acceptedCount) {
             Socket child;
             Address peer;
             const SocketResult accepted =
@@ -4530,6 +4537,7 @@ public:
     HighloadServer& operator=(const HighloadServer&) = delete;
 
     ReactorError Start() noexcept {
+        ftl::mt::LockGuard<ftl::mt::Mutex> lifecycleGuard(LifecycleLock_);
         if (StorageRaw_ != nullptr) {
             return ReactorError::Busy;
         }
@@ -4600,6 +4608,7 @@ public:
     }
 
     ReactorError Stop() noexcept {
+        ftl::mt::LockGuard<ftl::mt::Mutex> lifecycleGuard(LifecycleLock_);
         Running_.Store(0, ftl::MemoryOrder::Release);
         if (StorageRaw_ == nullptr) {
             return ReactorError::None;
@@ -4864,6 +4873,7 @@ private:
     ftl::Atomic<u32> Running_{0};
     ftl::Atomic<u32> StopRequested_{0};
     detail::StartCoordinator StartCoord_{};
+    ftl::mt::Mutex LifecycleLock_{};
     ServerStats LastStats_{};
 };
 
