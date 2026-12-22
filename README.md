@@ -4,13 +4,13 @@
 [![Docs — GitHub Pages](https://img.shields.io/badge/docs-GitHub%20Pages-9ccc65?style=flat-square)](https://kaban24.github.io/FTL/)
 [![License — Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square)](#)
-[![Beta](https://img.shields.io/badge/status-beta%20v0.4.0--beta-orange?style=flat-square)](#status-and-limitations)
+[![Beta](https://img.shields.io/badge/status-beta%20v0.5.0--beta-orange?style=flat-square)](#status-and-limitations)
 
 **Documentation: [kaban24.github.io/FTL](https://kaban24.github.io/FTL/)** — 92-page bilingual EN/RU manual (API, benchmarks, 3D lab, roadmap, community, Telegram DM [@kaban2402](https://t.me/kaban2402)).
 
 **C++20 low-level runtime, safety framework, highload networking and engine tooling — without STL, CRT, exceptions, RTTI or virtual dispatch in library and application code.**
 
-`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.4.0-beta** · Linux x86-64 usermode verified
+`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.5.0-beta** · Linux x86-64 usermode verified
 
 FTL is a self-contained C++20 library for systems, network services, real-time/embedded and engine-adjacent code. It has **two release paths**:
 
@@ -468,7 +468,7 @@ GCC 12.2.0 container run after review fixes (`-O3 -DNDEBUG`, 5 trials, same chec
 
 `vector_churn_48b` also exposed a 4K store-to-load aliasing pathology in the `-Os` path: small-segment data starts at page offset `0x40`, while the 80-byte `MtLargeHeader` placed large data at `0x50`, making `rep movsl` relocation loops ~6× slower. The header is now 128-byte aligned to avoid that page-offset collision.
 
-### Extreme suite: 33 workloads (`Tests/Bench/`, v0.4.0)
+### Extreme suite: 33 workloads (`Tests/Bench/`, v0.5.0)
 
 Host: AMD Ryzen 9 7845HX, Linux x86-64, GCC 16.2.1 / Clang 23.1.6, `-O3 -DNDEBUG`, strict warnings, 7 trials, pinned CPU 23, one noisy host. Ratio = STL median ÷ FTL median (>1 = FTL faster). Both sides get identical inputs/RNG/logical work and must produce bit-identical checksums and `ops`; FTL/STL trial order alternates each trial (ABBA).
 
@@ -618,7 +618,7 @@ Median ns/op (final post-optimization pass):
 
 ---
 
-## Verification (v0.4.0-beta)
+## Verification (v0.5.0-beta)
 
 Final tree checks on Linux x86-64, GCC 16.2.1 and Clang 23.1.6, C++20:
 
@@ -720,7 +720,7 @@ CMake targets: **`ftl_core`** (pure release core, no SF defines/sources) and **`
 
 ## Status and limitations
 
-**Beta v0.4.0-beta.** The library is verified on Linux x86-64 usermode with GCC 16.2 and Clang 23; CI runs GCC/Clang Debug/Release and sanitizers. Be aware:
+**Beta v0.5.0-beta.** The library is verified on Linux x86-64 usermode with GCC 16.2 and Clang 23; CI runs GCC/Clang Debug/Release and sanitizers. Be aware:
 
 - **Crypto is experimental and not independently audited.** No production TLS, long-term key storage or hardware side-channel claims. AES-NI local vector registers are not guaranteed to be scrubbed; only key-schedule memory is wiped. Software GHASH/AES is slow on CPUs without AES-NI.
 - **Platform branches:** runtime verification is Linux x86-64 only. `Tools/platform_matrix.sh` syntax-checks freestanding core headers for x86-64/aarch64/armv7/riscv64 Linux, aarch64/armv7 Android, wasm32, x86-64/arm64 Darwin, and ARM64 kernel headers (`FTL_SYS_FREESTANDING -DFTL_ALLOC_FREESTANDING -DFTL_ENTRY_KERNEL_MODULE -D__KERNEL__`), plus compiles/runs a bounded freestanding clock probe; these are compile-only checks, not device/VM runtime tests. Windows, macOS/BSD `kqueue`, Emscripten, lwIP and 32-bit branches are compile-guarded and not executed here; the io_uring→epoll→poll fallback was not exercised on this host because native io_uring/epoll were available. See `STRESS_REPORT.md` section 9.
