@@ -85,10 +85,12 @@ public:
         if (idx == kInvalid || (out == nullptr && maxBytes > 0)) {
             return 0;
         }
-        if (offset >= files_[idx].size) {
+        if (offset >= MaxFileSize || offset >= files_[idx].size) {
             return 0;
         }
-        const Size avail = files_[idx].size - offset;
+        const Size clampedSize =
+            files_[idx].size <= MaxFileSize ? files_[idx].size : MaxFileSize;
+        const Size avail = clampedSize - offset;
         const Size take = maxBytes < avail ? maxBytes : avail;
         Byte* dst = static_cast<Byte*>(out);
         for (Size i = 0; i < take; ++i) {
