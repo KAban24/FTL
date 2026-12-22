@@ -19,6 +19,7 @@
 //     используется стабильная сортировка вставками на месте.
 
 #include "traits.hpp"
+#include "memory.hpp"
 
 namespace ftl {
 
@@ -36,12 +37,16 @@ struct Less {
 
 template <typename T>
 constexpr void SwapValues(T& a, T& b) {
-    if (&a == &b) {
-        return;
-    }
     T temporary = static_cast<T&&>(a);
     a = static_cast<T&&>(b);
     b = static_cast<T&&>(temporary);
+}
+
+template <typename T>
+constexpr void SwapIfDistinct(T& a, T& b) {
+    if (&a != &b) {
+        SwapValues(a, b);
+    }
 }
 
 template <typename T, typename Compare>
@@ -111,55 +116,62 @@ constexpr SizeType MedianOfThree(T* data, SizeType lo, SizeType hi, Compare& com
     return mid;
 }
 
-// Partitions [lo, hi) into (< pivot), (== pivot), (> pivot).
-// Pivot handling is move/swap-only: the pivot stays in place at hi - 1 while
-// [lo, hi - 1) is partitioned, then moves to the boundary with one swap.
-// Разбиение не копирует pivot: он остаётся в hi - 1, затем меняется местами
-// с границей; поддерживаются move-only типы.
 template <typename T, typename Compare>
-constexpr void PartitionThreeWay(T* data, SizeType lo, SizeType hi, Compare& compare,
-                                 SizeType& equalBegin, SizeType& equalEnd) {
-    const SizeType pivotIndex = MedianOfThree(data, lo, hi, compare);
-    if (pivotIndex != hi - 1) {
-        SwapValues(data[pivotIndex], data[hi - 1]);
+constexpr SizeType MedianOfThreeIndex(T* data, SizeType a, SizeType b, SizeType c, Compare& compare) {
+    if (compare(data[a], data[b])) {
+        if (compare(data[b], data[c])) return b;
+        return compare(data[a], data[c]) ? c : a;
     }
-    // The pivot remains at hi - 1 and is excluded from the active range.
-    const T& pivot = data[hi - 1];
-    SizeType lt = lo;
-    SizeType i = lo;
-    SizeType gt = hi - 1;
-    while (i < gt) {
-        if (compare(data[i], pivot)) {
-            if (lt != i) {
-                SwapValues(data[lt], data[i]);
-            }
-            ++lt;
-            ++i;
-        } else if (compare(pivot, data[i])) {
-            --gt;
-            if (i != gt) {
-                SwapValues(data[i], data[gt]);
-            }
-        } else {
+    if (compare(data[a], data[c])) return a;
+    return compare(data[b], data[c]) ? c : b;
+}
+
+// Fast 2-way Hoare partition with Tukey ninther pivot for large ranges.
+// Pivot is moved to lo and kept excluded from the inner scan loops.
+template <typename T, typename Compare>
+constexpr SizeType PartitionHoare(T* data, SizeType lo, SizeType hi, Compare& compare) {
+    const SizeType count = hi - lo;
+    const SizeType mid = lo + count / 2;
+    SizeType pivotIndex;
+    if (count >= 128) {
+        const SizeType step = count / 8;
+        const SizeType m1 = MedianOfThreeIndex(data, lo, lo + step, lo + step * 2, compare);
+        const SizeType m2 = MedianOfThreeIndex(data, mid - step, mid, mid + step, compare);
+        const SizeType m3 = MedianOfThreeIndex(data, hi - 1 - step * 2, hi - 1 - step, hi - 1, compare);
+        pivotIndex = MedianOfThreeIndex(data, m1, m2, m3, compare);
+    } else {
+        pivotIndex = MedianOfThreeIndex(data, lo, mid, hi - 1, compare);
+    }
+    if (pivotIndex != lo) {
+        SwapValues(data[pivotIndex], data[lo]);
+    }
+    SizeType i = lo + 1;
+    SizeType j = hi - 1;
+    while (true) {
+        while (i <= j && compare(data[i], data[lo])) {
             ++i;
         }
+        while (j > lo && compare(data[lo], data[j])) {
+            --j;
+        }
+        if (i >= j) {
+            break;
+        }
+        SwapValues(data[i], data[j]);
+        ++i;
+        --j;
     }
-    // Move pivot from hi - 1 to lt. With equals, [lt, gt) is the equal block
-    // (pivot plus equal core); one equal may remain at hi - 1 for the right
-    // recursion. Without equals only the pivot at [lt, lt + 1) is excluded.
-    const bool hasEquals = lt < gt;
-    if (lt != hi - 1) {
-        SwapValues(data[lt], data[hi - 1]);
+    if (j != lo) {
+        SwapValues(data[lo], data[j]);
     }
-    equalBegin = lt;
-    equalEnd = hasEquals ? gt : lt + 1;
+    return j;
 }
 
 constexpr SizeType kInsertionThreshold = 16;
 
 template <typename T, typename Compare>
-constexpr void IntroSortRange(T* data, SizeType lo, SizeType hi, Compare& compare,
-                              SizeType depthLimit, bool fallbackToHeap) {
+constexpr void IntroSortLoop(T* data, SizeType lo, SizeType hi, Compare& compare,
+                             SizeType depthLimit, bool fallbackToHeap) {
     while (hi - lo > kInsertionThreshold) {
         if (fallbackToHeap && depthLimit == 0) {
             HeapSortRange(data, lo, hi, compare);
@@ -168,19 +180,26 @@ constexpr void IntroSortRange(T* data, SizeType lo, SizeType hi, Compare& compar
         if (depthLimit != 0) {
             --depthLimit;
         }
-        SizeType lt = 0;
-        SizeType gt = 0;
-        PartitionThreeWay(data, lo, hi, compare, lt, gt);
+        const SizeType pivotPos = PartitionHoare(data, lo, hi, compare);
+        const SizeType rightLo = pivotPos + 1;
         // Recurse into the smaller side to keep stack depth O(log n).
-        if (lt - lo < hi - gt) {
-            IntroSortRange(data, lo, lt, compare, depthLimit, fallbackToHeap);
-            lo = gt;
+        if (pivotPos - lo < hi - rightLo) {
+            IntroSortLoop(data, lo, pivotPos, compare, depthLimit, fallbackToHeap);
+            lo = rightLo;
         } else {
-            IntroSortRange(data, gt, hi, compare, depthLimit, fallbackToHeap);
-            hi = lt;
+            IntroSortLoop(data, rightLo, hi, compare, depthLimit, fallbackToHeap);
+            hi = pivotPos;
         }
     }
-    InsertionSortRange(data, lo, hi, compare);
+}
+
+template <typename T, typename Compare>
+constexpr void IntroSortRange(T* data, SizeType lo, SizeType hi, Compare& compare,
+                              SizeType depthLimit, bool fallbackToHeap) {
+    IntroSortLoop(data, lo, hi, compare, depthLimit, fallbackToHeap);
+    if (hi - lo > 1) {
+        InsertionSortRange(data, lo, hi, compare);
+    }
 }
 
 template <typename T, typename Compare>
@@ -213,13 +232,11 @@ constexpr void SelectRange(T* data, SizeType lo, SizeType hi, SizeType index, Co
             return;
         }
         --depthLimit;
-        SizeType lt = 0;
-        SizeType gt = 0;
-        PartitionThreeWay(data, lo, hi, compare, lt, gt);
-        if (index < lt) {
-            hi = lt;
-        } else if (index >= gt) {
-            lo = gt;
+        const SizeType pivotPos = PartitionHoare(data, lo, hi, compare);
+        if (index < pivotPos) {
+            hi = pivotPos;
+        } else if (index > pivotPos) {
+            lo = pivotPos + 1;
         } else {
             return;
         }
@@ -579,14 +596,22 @@ inline void RadixSortIntegral(T* data, unsigned count) {
     }
     bool nonDecreasing = true;
     bool nonIncreasing = true;
+    Key minimumKey = Traits::Map(data[0]);
+    Key maximumKey = minimumKey;
     for (unsigned i = 1; i < count; ++i) {
-        if (data[i - 1] < data[i]) {
+        const T prev = data[i - 1];
+        const T curr = data[i];
+        if (prev < curr) {
             nonIncreasing = false;
-        } else if (data[i - 1] > data[i]) {
+        } else if (prev > curr) {
             nonDecreasing = false;
         }
-        if (!nonDecreasing && !nonIncreasing) {
-            break;
+        const Key key = Traits::Map(curr);
+        if (key < minimumKey) {
+            minimumKey = key;
+        }
+        if (key > maximumKey) {
+            maximumKey = key;
         }
     }
     if (nonDecreasing) {
@@ -601,18 +626,6 @@ inline void RadixSortIntegral(T* data, unsigned count) {
             --right;
         }
         return;
-    }
-
-    Key minimumKey = Traits::Map(data[0]);
-    Key maximumKey = minimumKey;
-    for (unsigned i = 1; i < count; ++i) {
-        const Key key = Traits::Map(data[i]);
-        if (key < minimumKey) {
-            minimumKey = key;
-        }
-        if (key > maximumKey) {
-            maximumKey = key;
-        }
     }
     const unsigned bitsLeft =
         RadixKeyBitLength(static_cast<Key>(minimumKey ^ maximumKey));
@@ -693,6 +706,61 @@ constexpr void IntroSort(T* data, AlgoSize count, Compare compare) {
 template <typename T>
 constexpr void IntroSort(T* data, AlgoSize count) {
     IntroSort(data, count, algo_detail::Less{});
+}
+
+// 8-bit LSD radix sort for integral types using caller-provided scratch buffer.
+// Falls back to default Sort when scratch is null or smaller than count.
+template <typename T>
+inline void RadixSortLsd(T* data, AlgoSize count, T* scratch, AlgoSize scratchCount) {
+    if (data == nullptr || count < 2) {
+        return;
+    }
+    if constexpr (!ftl::IsIntegralV<T>) {
+        Sort(data, count);
+        return;
+    } else {
+        if (scratch == nullptr || scratchCount < count ||
+            count > static_cast<AlgoSize>(~0u)) {
+            Sort(data, count);
+            return;
+        }
+        using Traits = algo_detail::RadixKeyTraits<T>;
+        using Key = typename Traits::Key;
+        constexpr unsigned kBits = static_cast<unsigned>(sizeof(Key) * 8u);
+        T* src = data;
+        T* dst = scratch;
+        unsigned passes = 0;
+        for (unsigned shift = 0; shift < kBits; shift += 8u) {
+            AlgoSize counts[256] = {};
+            for (AlgoSize i = 0; i < count; ++i) {
+                ++counts[(Traits::Map(src[i]) >> shift) & 0xFFu];
+            }
+            bool singleBucket = false;
+            AlgoSize sum = 0;
+            for (unsigned b = 0; b < 256u; ++b) {
+                const AlgoSize c = counts[b];
+                if (c == count) {
+                    singleBucket = true;
+                    break;
+                }
+                counts[b] = sum;
+                sum += c;
+            }
+            if (singleBucket) {
+                continue;
+            }
+            for (AlgoSize i = 0; i < count; ++i) {
+                dst[counts[(Traits::Map(src[i]) >> shift) & 0xFFu]++] = src[i];
+            }
+            T* tmp = src;
+            src = dst;
+            dst = tmp;
+            ++passes;
+        }
+        if ((passes & 1u) != 0u) {
+            ftl::mem::Copy(data, src, count * sizeof(T));
+        }
+    }
 }
 
 // Default Sort uses radix MSD for integral types and IntroSort otherwise
@@ -979,12 +1047,24 @@ constexpr MinMaxResult<T> MinMaxElement(T* first, AlgoSize count, Compare compar
     }
     T* minimum = first;
     T* maximum = first;
-    for (AlgoSize i = 1; i < count; ++i) {
-        if (compare(first[i], *minimum)) {
-            minimum = first + i;
+    AlgoSize i = 1;
+    if ((count & 1u) == 0u && count >= 2) {
+        if (compare(first[1], first[0])) {
+            minimum = first + 1;
+            maximum = first;
+        } else {
+            minimum = first;
+            maximum = first + 1;
         }
-        if (compare(*maximum, first[i])) {
-            maximum = first + i;
+        i = 2;
+    }
+    for (; i + 1 < count; i += 2) {
+        if (compare(first[i], first[i + 1])) {
+            if (compare(first[i], *minimum)) minimum = first + i;
+            if (compare(*maximum, first[i + 1])) maximum = first + i + 1;
+        } else {
+            if (compare(first[i + 1], *minimum)) minimum = first + i + 1;
+            if (compare(*maximum, first[i])) maximum = first + i;
         }
     }
     return MinMaxResult<T>{minimum, maximum};
@@ -999,6 +1079,14 @@ template <typename T, typename Value>
 constexpr T* Find(T* first, AlgoSize count, const Value& value) {
     if (first == nullptr) {
         return nullptr;
+    }
+    if constexpr (sizeof(T) == 1 && ftl::IsIntegralV<T> &&
+                  ftl::IsSameV<ftl::RemoveCvT<T>, ftl::RemoveCvT<Value>>) {
+        if (!__builtin_is_constant_evaluated() && count > 0) {
+            const void* hit = ftl::mem::FindByte(
+                first, static_cast<unsigned char>(value), count);
+            return hit ? const_cast<T*>(static_cast<const T*>(hit)) : nullptr;
+        }
     }
     for (AlgoSize i = 0; i < count; ++i) {
         if (first[i] == value) {
@@ -1089,6 +1177,14 @@ constexpr void Fill(T* first, AlgoSize count, const T& value) {
     if (first == nullptr) {
         return;
     }
+    if constexpr (sizeof(T) == 1 && ftl::IsTriviallyCopyableV<T>) {
+        if (!__builtin_is_constant_evaluated() && count > 0) {
+            unsigned char fillByte = 0;
+            __builtin_memcpy(&fillByte, &value, 1);
+            ftl::mem::Fill(first, fillByte, count);
+            return;
+        }
+    }
     for (AlgoSize i = 0; i < count; ++i) {
         first[i] = value;
     }
@@ -1098,6 +1194,12 @@ template <typename T>
 constexpr T* Copy(const T* source, T* destination, AlgoSize count) {
     if (destination == nullptr || source == nullptr) {
         return destination;
+    }
+    if constexpr (ftl::IsTriviallyCopyableV<T>) {
+        if (!__builtin_is_constant_evaluated() && count > 0) {
+            ftl::mem::Copy(destination, source, count * sizeof(T));
+            return destination + count;
+        }
     }
     for (AlgoSize i = 0; i < count; ++i) {
         destination[i] = source[i];
@@ -1109,6 +1211,12 @@ template <typename T>
 constexpr T* Move(T* source, T* destination, AlgoSize count) {
     if (destination == nullptr || source == nullptr) {
         return destination;
+    }
+    if constexpr (ftl::IsTriviallyCopyableV<T>) {
+        if (!__builtin_is_constant_evaluated() && count > 0) {
+            ftl::mem::Move(destination, source, count * sizeof(T));
+            return destination + count;
+        }
     }
     for (AlgoSize i = 0; i < count; ++i) {
         destination[i] = static_cast<T&&>(source[i]);
@@ -1123,6 +1231,12 @@ constexpr bool Equal(const T* a, const T* b, AlgoSize count) {
     }
     if (a == nullptr || b == nullptr) {
         return false;
+    }
+    if constexpr (ftl::IsIntegralV<T> || ftl::IsEnumV<T> ||
+                  ftl::IsPointerV<T>) {
+        if (!__builtin_is_constant_evaluated()) {
+            return ftl::mem::Equal(a, b, count * sizeof(T));
+        }
     }
     for (AlgoSize i = 0; i < count; ++i) {
         if (!(a[i] == b[i])) {

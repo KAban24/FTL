@@ -83,7 +83,7 @@ public:
         if (capacity_ == 0 || size_ == capacity_) {
             return false;
         }
-        const Size slot = (head_ + size_) % capacity_;
+        const Size slot = WrapSlot(head_ + size_);
         ::new (ftl::Place, static_cast<void*>(data_ + slot)) T(value);
         ++size_;
         return true;
@@ -93,7 +93,7 @@ public:
         if (capacity_ == 0 || size_ == capacity_) {
             return false;
         }
-        const Size slot = (head_ + size_) % capacity_;
+        const Size slot = WrapSlot(head_ + size_);
         ::new (ftl::Place, static_cast<void*>(data_ + slot))
             T(ftl::Move(value));
         ++size_;
@@ -108,10 +108,12 @@ public:
             return try_push(value);
         }
         T temporary(value);
-        data_[head_].~T();
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            data_[head_].~T();
+        }
         ::new (ftl::Place, static_cast<void*>(data_ + head_))
             T(ftl::Move(temporary));
-        head_ = (head_ + 1) % capacity_;
+        head_ = NextIndex(head_);
         return true;
     }
 
@@ -123,10 +125,12 @@ public:
             return try_push(ftl::Move(value));
         }
         T temporary(ftl::Move(value));
-        data_[head_].~T();
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            data_[head_].~T();
+        }
         ::new (ftl::Place, static_cast<void*>(data_ + head_))
             T(ftl::Move(temporary));
-        head_ = (head_ + 1) % capacity_;
+        head_ = NextIndex(head_);
         return true;
     }
 
@@ -134,8 +138,10 @@ public:
         if (size_ == 0) {
             return false;
         }
-        data_[head_].~T();
-        head_ = (head_ + 1) % capacity_;
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            data_[head_].~T();
+        }
+        head_ = NextIndex(head_);
         --size_;
         if (size_ == 0) {
             head_ = 0;
@@ -148,8 +154,10 @@ public:
             return false;
         }
         out = ftl::Move(data_[head_]);
-        data_[head_].~T();
-        head_ = (head_ + 1) % capacity_;
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            data_[head_].~T();
+        }
+        head_ = NextIndex(head_);
         --size_;
         if (size_ == 0) {
             head_ = 0;
@@ -169,20 +177,21 @@ public:
         if (size_ == 0) {
             return nullptr;
         }
-        return data_ + ((head_ + size_ - 1) % capacity_);
+        return data_ + WrapSlot(head_ + size_ - 1);
     }
 
     const T* back() const noexcept {
         if (size_ == 0) {
             return nullptr;
         }
-        return data_ + ((head_ + size_ - 1) % capacity_);
+        return data_ + WrapSlot(head_ + size_ - 1);
     }
 
     void clear() noexcept {
-        for (Size i = 0; i < size_; ++i) {
-            const Size slot = (head_ + i) % capacity_;
-            data_[slot].~T();
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            for (Size i = 0; i < size_; ++i) {
+                data_[WrapSlot(head_ + i)].~T();
+            }
         }
         head_ = 0;
         size_ = 0;
@@ -204,6 +213,15 @@ public:
     }
 
 private:
+    Size WrapSlot(Size sum) const noexcept {
+        return sum >= capacity_ ? sum - capacity_ : sum;
+    }
+
+    Size NextIndex(Size index) const noexcept {
+        const Size next = index + 1;
+        return next == capacity_ ? 0 : next;
+    }
+
     bool CopyFrom(const ringBuffer& other) noexcept {
         Release();
         if (other.capacity_ == 0) {
@@ -217,20 +235,35 @@ private:
         capacity_ = other.capacity_;
         head_ = 0;
         size_ = 0;
-        for (Size i = 0; i < other.size_; ++i) {
-            const Size sourceSlot = (other.head_ + i) % other.capacity_;
-            ::new (ftl::Place, static_cast<void*>(data_ + i))
-                T(other.data_[sourceSlot]);
-            ++size_;
+        if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            if (other.size_ != 0) {
+                const Size first = other.capacity_ - other.head_;
+                const Size n1 = other.size_ < first ? other.size_ : first;
+                ftl::mem::Copy(data_, other.data_ + other.head_,
+                               n1 * sizeof(T));
+                if (other.size_ > n1) {
+                    ftl::mem::Copy(data_ + n1, other.data_,
+                                   (other.size_ - n1) * sizeof(T));
+                }
+                size_ = other.size_;
+            }
+        } else {
+            for (Size i = 0; i < other.size_; ++i) {
+                const Size sourceSlot = other.WrapSlot(other.head_ + i);
+                ::new (ftl::Place, static_cast<void*>(data_ + i))
+                    T(other.data_[sourceSlot]);
+                ++size_;
+            }
         }
         return true;
     }
 
     void Release() noexcept {
         if (data_ != nullptr) {
-            for (Size i = 0; i < size_; ++i) {
-                const Size slot = (head_ + i) % capacity_;
-                data_[slot].~T();
+            if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+                for (Size i = 0; i < size_; ++i) {
+                    data_[WrapSlot(head_ + i)].~T();
+                }
             }
             core_detail::FreeStorage(data_);
         }

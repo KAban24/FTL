@@ -1267,7 +1267,31 @@ private:
         return true;
     }
 
-    bool rowPushBack(Size row, const T& value) noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE bool rowPushBack(Size row, const T& value) noexcept {
+        if (mode_ == linearLayoutMode::ragged) [[likely]] {
+            linear_detail::rowMeta& rm = rows_[row];
+            if (rm.size < rm.cap) [[likely]] {
+                const T* valPtr = &value;
+                const bool maybeAliased =
+                    reinterpret_cast<UintPtr>(valPtr) >=
+                        reinterpret_cast<UintPtr>(data_) &&
+                    reinterpret_cast<UintPtr>(valPtr) <
+                        reinterpret_cast<UintPtr>(data_ + dataCap_);
+                if (!maybeAliased) [[likely]] {
+                    (void)ftl::ConstructAt<T>(
+                        static_cast<void*>(data_ + rm.offset + rm.size), value);
+                    ++rm.size;
+                    if (row + 1 == rowCount_) {
+                        dataSize_ = rm.offset + rm.size;
+                    }
+                    return true;
+                }
+            }
+        }
+        return rowPushBackSlow(row, value);
+    }
+
+    FTL_CORE_VECTOR_NOINLINE bool rowPushBackSlow(Size row, const T& value) noexcept {
         const T* valPtr = &value;
         const bool maybeAliased =
             data_ != nullptr &&
@@ -1277,7 +1301,7 @@ private:
                 reinterpret_cast<UintPtr>(data_ + dataCap_);
         if (maybeAliased) {
             T tmp(value);
-            return rowPushBackMove(row, ftl::Move(tmp));
+            return rowPushBackMoveSlow(row, ftl::Move(tmp));
         }
         if (!ensureRagged()) {
             return false;
@@ -1298,7 +1322,22 @@ private:
         return true;
     }
 
-    bool rowPushBackMove(Size row, T&& value) noexcept {
+    FTL_CORE_VECTOR_ALWAYS_INLINE bool rowPushBackMove(Size row, T&& value) noexcept {
+        if (mode_ == linearLayoutMode::ragged) [[likely]] {
+            linear_detail::rowMeta& rm = rows_[row];
+            if (rm.size < rm.cap) [[likely]] {
+                linear_detail::moveConstructOne(data_ + rm.offset + rm.size, value);
+                ++rm.size;
+                if (row + 1 == rowCount_) {
+                    dataSize_ = rm.offset + rm.size;
+                }
+                return true;
+            }
+        }
+        return rowPushBackMoveSlow(row, ftl::Move(value));
+    }
+
+    FTL_CORE_VECTOR_NOINLINE bool rowPushBackMoveSlow(Size row, T&& value) noexcept {
         T tmp(ftl::Move(value));
         if (!ensureRagged()) {
             return false;

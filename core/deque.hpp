@@ -89,8 +89,10 @@ public:
 
     void clear() noexcept {
         DebugTouch("clear");
-        for (Size i = 0; i < size_; ++i) {
-            data_[Physical(i)].~T();
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            for (Size i = 0; i < size_; ++i) {
+                data_[Physical(i)].~T();
+            }
         }
         head_ = 0;
         size_ = 0;
@@ -110,9 +112,21 @@ public:
             return false;
         }
         const Size oldSize = size_;
-        for (Size i = 0; i < oldSize; ++i) {
-            ::new (ftl::Place, static_cast<void*>(newData + i))
-                T(ftl::Move(data_[Physical(i)]));
+        if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            if (oldSize != 0) {
+                const Size first = capacity_ - head_;
+                const Size n1 = oldSize < first ? oldSize : first;
+                ftl::mem::Copy(newData, data_ + head_, n1 * sizeof(T));
+                if (oldSize > n1) {
+                    ftl::mem::Copy(newData + n1, data_,
+                                   (oldSize - n1) * sizeof(T));
+                }
+            }
+        } else {
+            for (Size i = 0; i < oldSize; ++i) {
+                ::new (ftl::Place, static_cast<void*>(newData + i))
+                    T(ftl::Move(data_[Physical(i)]));
+            }
         }
         ClearAndFreeBuffer();
         data_ = newData;
@@ -231,8 +245,9 @@ public:
         if (size_ == 0) {
             return false;
         }
-        const Size slot = Physical(size_ - 1);
-        data_[slot].~T();
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            data_[Physical(size_ - 1)].~T();
+        }
         --size_;
         if (size_ == 0) {
             head_ = 0;
@@ -245,8 +260,9 @@ public:
         if (size_ == 0) {
             return false;
         }
-        const Size slot = head_;
-        data_[slot].~T();
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            data_[head_].~T();
+        }
         head_ = (head_ + 1) & (capacity_ - 1);
         --size_;
         if (size_ == 0) {
@@ -315,9 +331,20 @@ private:
             return false;
         }
         head_ = 0;
-        for (Size i = 0; i < other.size_; ++i) {
-            ::new (ftl::Place, static_cast<void*>(data_ + i)) T(other[i]);
-            ++size_;
+        if constexpr (ftl::IsTriviallyCopyableV<T>) {
+            const Size first = other.capacity_ - other.head_;
+            const Size n1 = other.size_ < first ? other.size_ : first;
+            ftl::mem::Copy(data_, other.data_ + other.head_, n1 * sizeof(T));
+            if (other.size_ > n1) {
+                ftl::mem::Copy(data_ + n1, other.data_,
+                               (other.size_ - n1) * sizeof(T));
+            }
+            size_ = other.size_;
+        } else {
+            for (Size i = 0; i < other.size_; ++i) {
+                ::new (ftl::Place, static_cast<void*>(data_ + i)) T(other[i]);
+                ++size_;
+            }
         }
         return true;
     }
@@ -333,8 +360,10 @@ private:
     }
 
     void ClearAndFreeBuffer() noexcept {
-        for (Size i = 0; i < size_; ++i) {
-            data_[Physical(i)].~T();
+        if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
+            for (Size i = 0; i < size_; ++i) {
+                data_[Physical(i)].~T();
+            }
         }
         if (data_ != nullptr) {
             core_detail::FreeStorage(data_);

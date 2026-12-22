@@ -21,11 +21,28 @@ inline constexpr Uint64 kGolden = static_cast<Uint64>(0x9E3779B97F4A7C15ULL);
 
 inline Uint64 HashBytes64(const void* data, Size size) noexcept {
     const Uint8* bytes = static_cast<const Uint8*>(data);
-    Uint64 result = kFnvOffset;
-    for (Size i = 0; i < size; ++i) {
-        result ^= static_cast<Uint64>(bytes[i]);
+    Uint64 result = kFnvOffset ^ (static_cast<Uint64>(size) * kGolden);
+    Size i = 0;
+    while (i + 8u <= size) {
+        result ^= ftl::mem::LoadU64(bytes + i);
+        result *= kFnvPrime;
+        result ^= result >> 32u;
+        i += 8u;
+    }
+    if (i < size) {
+        Uint64 tail = 0;
+        unsigned shift = 0;
+        while (i < size) {
+            tail |= static_cast<Uint64>(bytes[i]) << shift;
+            shift += 8u;
+            ++i;
+        }
+        result ^= tail;
         result *= kFnvPrime;
     }
+    result ^= result >> 33u;
+    result *= static_cast<Uint64>(0xff51afd7ed558ccdULL);
+    result ^= result >> 33u;
     return result;
 }
 
@@ -286,12 +303,26 @@ public:
 
     private:
         void Advance() noexcept {
-            if (map_ == nullptr) {
+            if (map_ == nullptr || index_ >= map_->capacity_) {
                 return;
             }
-            while (index_ < map_->capacity_ &&
-                   !map_->IsOccupiedAt(index_)) {
-                ++index_;
+            const Size words = StateWordCount(map_->capacity_);
+            Size wordIndex = index_ >> 6;
+            const unsigned startBit = static_cast<unsigned>(index_ & 63u);
+            Uint64 bits = map_->states_[wordIndex] & (~0ULL << startBit);
+            for (;;) {
+                if (bits != 0) {
+                    const Size found =
+                        (wordIndex << 6) + TrailingZeroBit(bits);
+                    index_ = found < map_->capacity_ ? found : map_->capacity_;
+                    return;
+                }
+                ++wordIndex;
+                if (wordIndex >= words) {
+                    index_ = map_->capacity_;
+                    return;
+                }
+                bits = map_->states_[wordIndex];
             }
         }
 
@@ -458,23 +489,53 @@ public:
     bool insert(KArg&& key, VArg&& value) noexcept {
         DebugTouch("insert");
         const Size keyHash = hash<K>{}(key);
-        const Size existing = FindIndex(key, keyHash);
-        if (existing != kInvalidIndex) {
-            if constexpr (ftl::IsLValueReference<VArg&&>::value) {
-                if (AddressInEntries(static_cast<const void*>(&value)) ||
-                    map_detail::CopyStateCheckableV<V>) {
-                    map_detail::AliasedStage<V> safeValue;
-                    if (!safeValue.Build(value)) {
-                        return false;
+        if (capacity_ != 0) {
+            const ProbeResult probe = FindSlotOrHole(key, keyHash);
+            if (probe.found) {
+                if constexpr (ftl::IsLValueReference<VArg&&>::value) {
+                    if (AddressInEntries(static_cast<const void*>(&value)) ||
+                        map_detail::CopyStateCheckableV<V>) {
+                        map_detail::AliasedStage<V> safeValue;
+                        if (!safeValue.Build(value)) {
+                            return false;
+                        }
+                        entries_[probe.slot].value = safeValue.MoveOut();
+                        return true;
                     }
-                    entries_[existing].value = safeValue.MoveOut();
-                    return true;
                 }
+                entries_[probe.slot].value =
+                    map_detail::ConvertEntryArg<V>(
+                        ftl::Forward<VArg>(value));
+                return true;
             }
-            entries_[existing].value =
-                map_detail::ConvertEntryArg<V>(
-                    ftl::Forward<VArg>(value));
-            return true;
+            if (size_ + 1 <= LoadLimit(capacity_) &&
+                !AddressInEntries(static_cast<const void*>(&key)) &&
+                !AddressInEntries(static_cast<const void*>(&value))) {
+                Entry* entry = ::new (
+                    ftl::Place, static_cast<void*>(entries_ + probe.slot))
+                    Entry{map_detail::ConvertEntryArg<K>(
+                              ftl::Forward<KArg>(key)),
+                          map_detail::ConvertEntryArg<V>(
+                              ftl::Forward<VArg>(value)),
+                          keyHash};
+                bool keyOk = true;
+                if constexpr (ftl::IsLValueReference<KArg&&>::value) {
+                    keyOk = map_detail::CopyStateOk(
+                        static_cast<const K&>(key), entry->key);
+                }
+                bool valueOk = true;
+                if constexpr (ftl::IsLValueReference<VArg&&>::value) {
+                    valueOk = map_detail::CopyStateOk(
+                        static_cast<const V&>(value), entry->value);
+                }
+                if (!keyOk || !valueOk) {
+                    entry->~Entry();
+                    return false;
+                }
+                BitSet(states_, probe.slot);
+                ++size_;
+                return true;
+            }
         }
         if (AddressInEntries(static_cast<const void*>(&key)) ||
             AddressInEntries(static_cast<const void*>(&value))) {
@@ -829,10 +890,10 @@ private:
         return BitIsSet(states_, index);
     }
 
-    // floor(capacity * 7 / 10) without overflow.
-    // floor(capacity * 7 / 10) без переполнения.
+    // Shift-only load limit (~0.6875 * capacity, avoids division in hot path).
+    // Лимит загрузки только на сдвигах (~0.6875 * capacity, без деления).
     static Size LoadLimit(Size capacity) noexcept {
-        return (capacity / 10) * 7 + ((capacity % 10) * 7) / 10;
+        return (capacity >> 1) + (capacity >> 3) + (capacity >> 4);
     }
 
     // Capacity is always a power of two; the hash map uses low hash bits.
@@ -860,11 +921,37 @@ private:
     }
 
     Size FirstOccupied() const noexcept {
-        Size index = 0;
-        while (index < capacity_ && !IsOccupiedAt(index)) {
-            ++index;
+        if (size_ == 0 || states_ == nullptr) {
+            return capacity_;
         }
-        return index;
+        const Size words = StateWordCount(capacity_);
+        for (Size wordIndex = 0; wordIndex < words; ++wordIndex) {
+            const Uint64 bits = states_[wordIndex];
+            if (bits != 0) {
+                const Size found = (wordIndex << 6) + TrailingZeroBit(bits);
+                return found < capacity_ ? found : capacity_;
+            }
+        }
+        return capacity_;
+    }
+
+    struct ProbeResult {
+        Size slot;
+        bool found;
+    };
+
+    ProbeResult FindSlotOrHole(const K& key, Size keyHash) const noexcept {
+        const Size mask = capacity_ - 1;
+        Size slot = SlotForHash(keyHash, mask);
+        for (;;) {
+            if (!IsOccupiedAt(slot)) {
+                return ProbeResult{slot, false};
+            }
+            if (entries_[slot].hash == keyHash && entries_[slot].key == key) {
+                return ProbeResult{slot, true};
+            }
+            slot = (slot + 1) & mask;
+        }
     }
 
     Size FindIndex(const K& key, Size keyHash) const noexcept {

@@ -290,10 +290,19 @@ public:
             if (!reserve(newSize)) {
                 return false;
             }
-            T* const finish = begin_ + newSize;
-            while (end_ != finish) {
-                CopyConstructAt(end_, temporary);
-                ++end_;
+            if constexpr (sizeof(T) == 1 && kImplicitLifetime &&
+                          (ftl::IsArithmeticV<T> || ftl::IsEnumV<T>)) {
+                unsigned char fillByte = 0;
+                __builtin_memcpy(&fillByte, &temporary, 1);
+                ftl::mem::Fill(begin_ + currentSize, fillByte,
+                               newSize - currentSize);
+                end_ = begin_ + newSize;
+            } else {
+                T* const finish = begin_ + newSize;
+                while (end_ != finish) {
+                    CopyConstructAt(end_, temporary);
+                    ++end_;
+                }
             }
         }
         return true;
@@ -317,8 +326,11 @@ public:
                 return false;
             }
         } else {
-            T temporary(value);
-            return InsertStaged(index, ftl::Move(temporary));
+            if (ReferencesOwnStorage(&value)) {
+                T temporary(value);
+                return InsertStaged(index, ftl::Move(temporary));
+            }
+            return InsertNoAlias(index, value);
         }
     }
 
@@ -476,12 +488,21 @@ private:
 
     FTL_CORE_VECTOR_ALWAYS_INLINE static void CopyConstructAt(
         T* slot, const T& source) noexcept {
-        (void)ftl::ConstructAt<T>(static_cast<void*>(slot), source);
+        if constexpr (kImplicitLifetime && ftl::IsTriviallyCopyableV<T> &&
+                      ftl::IsCopyAssignableV<T>) {
+            *slot = source;
+        } else {
+            (void)ftl::ConstructAt<T>(static_cast<void*>(slot), source);
+        }
     }
 
     FTL_CORE_VECTOR_ALWAYS_INLINE static void MoveConstructAt(
         T* slot, T& source) noexcept {
-        if constexpr (ftl::IsMoveConstructibleV<T>) {
+        if constexpr (kImplicitLifetime && ftl::IsTriviallyCopyableV<T> &&
+                      (ftl::IsMoveAssignableV<T> ||
+                       ftl::IsCopyAssignableV<T>)) {
+            *slot = source;
+        } else if constexpr (ftl::IsMoveConstructibleV<T>) {
             (void)ftl::ConstructAt<T>(static_cast<void*>(slot),
                                       ftl::Move(source));
         } else {
@@ -622,6 +643,27 @@ private:
             ++end_;
             return true;
         }
+    }
+
+    bool InsertNoAlias(Size index, const T& value) noexcept {
+        if (end_ == capEnd_) [[unlikely]] {
+            if (!GrowForOne()) {
+                return false;
+            }
+        }
+        const Size currentSize = SizeValue();
+        if (index == currentSize) {
+            CopyConstructAt(end_, value);
+            ++end_;
+            return true;
+        }
+        MoveConstructAt(end_, begin_[currentSize - 1]);
+        for (Size i = currentSize - 1; i > index; --i) {
+            begin_[i] = ftl::Move(begin_[i - 1]);
+        }
+        begin_[index] = value;
+        ++end_;
+        return true;
     }
 
     bool CopyFrom(const vector& other) noexcept {
@@ -799,10 +841,15 @@ private:
 
 template <typename T>
 bool operator==(const vector<T>& lhs, const vector<T>& rhs) noexcept {
-    if (lhs.size() != rhs.size()) {
+    const Size n = lhs.size();
+    if (n != rhs.size()) {
         return false;
     }
-    for (Size i = 0; i < lhs.size(); ++i) {
+    if constexpr (ftl::IsIntegralV<T> || ftl::IsEnumV<T> ||
+                  ftl::IsPointerV<T>) {
+        return n == 0 || ftl::mem::Equal(lhs.data(), rhs.data(), n * sizeof(T));
+    }
+    for (Size i = 0; i < n; ++i) {
         if (!(lhs[i] == rhs[i])) {
             return false;
         }
