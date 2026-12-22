@@ -16,6 +16,6 @@
 namespace ftl::osdev {
 
 inline constexpr bool kExperimental = true;
-inline constexpr const char* kVersion = "0.6.0-osdev";
+inline constexpr const char* kVersion = "0.5.2-osdev";
 
 } // namespace ftl::osdev

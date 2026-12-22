@@ -4,13 +4,13 @@
 [![Docs — GitHub Pages](https://img.shields.io/badge/docs-GitHub%20Pages-9ccc65?style=flat-square)](https://kaban24.github.io/FTL/)
 [![License — Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square)](#)
-[![Beta](https://img.shields.io/badge/status-beta%20v0.5.1--beta-orange?style=flat-square)](#status-and-limitations)
+[![Beta](https://img.shields.io/badge/status-beta%20v0.5.2--beta-orange?style=flat-square)](#status-and-limitations)
 
 **Documentation: [kaban24.github.io/FTL](https://kaban24.github.io/FTL/)** — 92-page bilingual EN/RU manual (API, benchmarks, 3D lab, roadmap, community, Telegram DM [@kaban2402](https://t.me/kaban2402)).
 
 **C++20 low-level runtime, safety framework, highload networking and engine tooling — without STL, CRT, exceptions, RTTI or virtual dispatch in library and application code.**
 
-`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.5.1-beta** · Linux x86-64 usermode verified
+`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.5.2-beta** · Linux x86-64 usermode verified
 
 FTL is a self-contained C++20 library for systems, network services, real-time/embedded and engine-adjacent code. It has **two release paths**:
 
@@ -468,7 +468,7 @@ GCC 12.2.0 container run after review fixes (`-O3 -DNDEBUG`, 5 trials, same chec
 
 `vector_churn_48b` also exposed a 4K store-to-load aliasing pathology in the `-Os` path: small-segment data starts at page offset `0x40`, while the 80-byte `MtLargeHeader` placed large data at `0x50`, making `rep movsl` relocation loops ~6× slower. The header is now 128-byte aligned to avoid that page-offset collision.
 
-### Extreme suite: 33 workloads (`Tests/Bench/`, v0.5.1)
+### Extreme suite: 33 workloads (`Tests/Bench/`, v0.5.2)
 
 Host: AMD Ryzen 9 7845HX, Linux x86-64, GCC 16.2.1 / Clang 23.1.6, `-O3 -DNDEBUG`, strict warnings, 7 trials, pinned CPU 23, one noisy host. Ratio = STL median ÷ FTL median (>1 = FTL faster). Both sides get identical inputs/RNG/logical work and must produce bit-identical checksums and `ops`; FTL/STL trial order alternates each trial (ABBA).
 
@@ -618,15 +618,17 @@ Median ns/op (final post-optimization pass):
 
 ---
 
-## Verification (v0.5.1-beta)
+## Verification (v0.5.2-beta)
 
 Final tree checks on Linux x86-64, GCC 16.2.1 and Clang 23.1.6, C++20:
 
-- **Live GitHub Actions CI (`675f1ff`):** 6/6 green — `build-and-test` (GCC/Clang × Debug/Release), `simd-levels` (GCC/Clang × SCALAR/SSE2/AVX2), and `safety-profile` (ASan+UBSan+LSan, TSan, SF tier matrix).
-- **CTest 48/48** in GCC Debug (AUTO Hard), GCC Release (AUTO Medium), Clang Debug and Clang Release — all pass. Includes `linear_test` (`ftl::linear<T, 2|3>` 2D/3D contiguous specializations), `forensics_test` (Debug hidden-bug analytics, `AuditScope` multi-bug hunt and regressions), `stl_bridge_test`, `freestanding_probe`, `platform_matrix_test`, core-release tests and the existing suite.
-- **3-tier benchmark (`Tests/Bench/BenchTiered.cpp`, GCC/Clang `-O3 -DNDEBUG`, 7 trials):** compares `junior` / `standard` / `optimized` for both FTL and STL (with a tuned `STL:optimized` baseline: flat 1D vector, `FastU64Hash` + `max_load_factor=0.5`, 8-bit LSD radix sort, `std::memchr`):
-  - **GCC:** `J_vs_J` 3/6 wins (**1.688×** geomean, `vector_push_scan` 9.861×, `vector_3d` 7.561×, `hashmap` 1.127×); `S_vs_S` 3/6 wins (**1.092×** geomean, `vector_push_scan` 0.302 vs 0.302 ns/op parity, `vector_2d` 1.133×, `vector_3d` 1.863×, `hashmap` 1.003×); `O_vs_O` `hashmap` **1.559×**, `vector_2d` **1.001×** (`sort_u64_200k` 0.647× vs 8-bit LSD, `string_heap_find` 0.547× vs glibc `memchr`).
-  - **Clang:** `J_vs_J` 3/6 wins (**1.708×** geomean, `vector_2d` improved 5.240 → 1.133 ns/op); `O_vs_O` 4/6 wins (`vector_push_scan` 1.003×, `vector_2d` 1.005×, `vector_3d` 1.003×, `hashmap` **1.496×**).
+- **v0.5.2-beta updates:** unified usermode/driver mode (`FTL_KERNEL_MODE`, `FTL_NO_TLS`, `FTL_CORE_CUSTOM_ALLOC` in `core/concurrency.hpp` and core headers); tick-domain sniper sleep (`1 us` p50 `42 ns` vs STL `52721 ns`, `1255×`), seqlock `FastNowNs` (`6.877 ns` vs `std::steady_clock::now()` `17.140 ns`, `2.49×`), scaled `HwClock::NowNs` (`7.073 ns`, `2.42×`), single-alloc `core/hash_map.hpp`, and SSE2 SSO `find(char)` cleanup in `core/string.hpp` (`1.023 vs 2.253 ns` GCC `2.203×`, `1.298 vs 2.481 ns` Clang `1.912×`); `core/network.hpp` highload fixes (`LifecycleLock_` around `Start`/`Stop`, `AcceptLoop` batch cap 256, atomic CAS `WorkerCounters::Sub`, 0B-overhead `BufferPool::ReleaseBlock` double-free guard, invalid IP in `ServerConfig::valid()`); 3D `core/linear.hpp` `resize(d)`, `planeProxy::resize(r)`, and `rowProxy::resize(c)` (ASan+UBSan clean); expanded freestanding `osdev/` toolkit (`config.hpp`, `math.hpp`, PMM `pageFrameAllocator`, `freeListAllocator` with ptr validation & coalescing, `poolAllocator` 1-bit `inUse_` double-free guard, SMP `sync.hpp`, `monotonicClock`, ChaCha20 + Lemire `rng`, `priorityScheduler`, clamped `ramFs::read`, `osdev_flags.cmake`).
+- **Fresh 3-tier benchmark (`Tests/Bench/BenchTiered.cpp`, GCC `-O3 -DNDEBUG -march=native`, 7 trials):**
+  - `J_vs_J`: 3/6 wins (**1.898×** geomean — `vector_push_scan` **11.515×**, `vector_3d` **12.576×**, `hashmap_churn_200k` **1.125×**).
+  - `S_vs_S`: 4/6 wins (**1.152×** geomean — `vector_push_scan` **1.016×**, `vector_2d` **1.292×**, `vector_3d` **2.352×**, `string_heap_find` **1.102×**).
+  - `O_vs_O`: 5/6 wins (**1.004×** geomean — `vector_push_scan` **1.018×**, `vector_2d` **1.006×**, `vector_3d` **1.089×**, `hashmap_churn_200k` **1.505×**, `sort_u64_200k` **1.101×**; `string_heap_find` 0.553× vs glibc `memchr`).
+- **Highload & OSDev verification:** `Tests/HighloadTest.cpp` (`7515 checks`) and `Tests/CoreNetworkTest.cpp` (`5711 checks`) pass; `osdev/` passes GCC+Clang freestanding `-ffreestanding -fno-exceptions -fno-rtti -mno-red-zone -mno-sse -mno-sse2 -mcmodel=kernel -nostdlib -Wall -Wextra -Wpedantic -Werror`, `Tests/osdevTest.cpp`, ASan+UBSan torture suites, and Clang TSan.
+- **Prior v0.5.1-beta baseline:** Live GitHub Actions CI (`675f1ff`) 6/6 green; CTest 48/48 across GCC/Clang Debug/Release.
 - **v0.5.1-beta core updates:** `core/linear.hpp` (`ftl::vector<ftl::vector<T>>`, `ftl::vector<ftl::vector<ftl::vector<T>>>`, `ftl::linear<T, 2|3>` — single contiguous 1D buffer, zero-descriptor `uniform` mode, automatic `ragged` promotion, `compact()` demotion); `algorithms.hpp` 2-way Hoare + Tukey ninther partition, fused `RadixSortIntegral`, caller-scratch `RadixSortLsd`, `ftl::mem::*` dispatch, paired `MinMaxElement`, overflow-guarded `StableSort`; `memory.hpp` straight-line SSE2 `FindByte` (17..64 B) and `CopyOverlap*` AVX2 threshold; `core/vector.hpp` implicit-lifetime direct assignment fast path + `InsertNoAlias`; `core/hash_map.hpp` single-probe `FindSlotOrHole` + shift-only `LoadLimit` + word-by-word iterator scan + short-string avalanche; `core/deque.hpp`/`core/ring_buffer.hpp` trivial-destructor skip, bulk `Copy`, division-free wrap; `allocator.cpp` arch-guarded `mremap` syscall (`25` x86_64 / `216` aarch64, riscv64) + early return after `BufferOverflow` hook; paired atomic `gDebugCrossThreadHook` (core + SF); MSVC portability guards in `core/vector.hpp`, `algorithms.hpp`, and `BenchTiered.cpp` (MSVC runtime unverified locally).
 - **Crypto verified (still experimental, no external audit):** `CryptoVectorTest` **172,304 checks PASS** (SIMD + forced scalar `-DSF_CRYPTO_DISABLE_SIMD` + forced software AES `-DSF_CRYPTO_FORCE_SOFTWARE_AES=1`); `CryptoTest` 13,035; `CryptoAdvancedTest` 5,032; `python3 Tests/crypto_reference_check.py` passes (incl. OpenSSL EVP AES-128-GCM). Fixed `Tests/CryptoBench.cpp` `aes128-gcm-open` tag mismatch and added `aes256-gcm-open` + `pbkdf2-hmac-sha256-1000` (measured: AES-128-CTR **13.41 GB/s**, AES-256-CTR **10.10 GB/s**, Poly1305 **7.25 GB/s**, AES-128-GCM seal/open **4.58 / 4.70 GB/s**, AES-256-GCM seal/open **4.09 / 4.20 GB/s**, BLAKE3 **3.46 GB/s**, ChaCha20 **3.41 GB/s**, SHA-256 **2.42 GB/s**, PBKDF2-1000 **111.1 ns/iter**). Added `AesGcmHashPowers` stack wipe, public `hasData_` flag in `Poly1305::Update()`, and precomputed `innerMid_`/`outerMid_` midstates in `HmacSha256`.
 - **Nested `FTL_SAFETY_COMPILE=ON`:** `ftl_safety_compile` runs memory (ASan+UBSan+LSan) and threads (TSan) Debug HARD passes — **47/47** tests clean in each pass under strict `-Werror` flags.
@@ -726,7 +728,7 @@ CMake targets: **`ftl_core`** (pure release core, no SF defines/sources) and **`
 
 ## Status and limitations
 
-**Beta v0.5.1-beta.** The library is verified on Linux x86-64 usermode with GCC 16.2 and Clang 23; CI runs GCC/Clang Debug/Release and sanitizers. Be aware:
+**Beta v0.5.2-beta.** The library is verified on Linux x86-64 usermode with GCC 16.2 and Clang 23; CI runs GCC/Clang Debug/Release and sanitizers. Be aware:
 
 - **Crypto is experimental and not independently audited.** No production TLS, long-term key storage or hardware side-channel claims. AES-NI local vector registers are not guaranteed to be scrubbed; only key-schedule memory is wiped. Software GHASH/AES is slow on CPUs without AES-NI.
 - **Platform branches:** runtime verification is Linux x86-64 only. `Tools/platform_matrix.sh` syntax-checks freestanding core headers for x86-64/aarch64/armv7/riscv64 Linux, aarch64/armv7 Android, wasm32, x86-64/arm64 Darwin, and ARM64 kernel headers (`FTL_SYS_FREESTANDING -DFTL_ALLOC_FREESTANDING -DFTL_ENTRY_KERNEL_MODULE -D__KERNEL__`), plus compiles/runs a bounded freestanding clock probe; these are compile-only checks, not device/VM runtime tests. Windows, macOS/BSD `kqueue`, Emscripten, lwIP and 32-bit branches are compile-guarded and not executed here; the io_uring→epoll→poll fallback was not exercised on this host because native io_uring/epoll were available. See `STRESS_REPORT.md` section 9.
