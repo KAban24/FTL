@@ -173,7 +173,7 @@ void Test3DUniformAndRagged() {
     CHECK(cube.linearSize() == 24);
     CHECK(cube(1, 2, 3) == 24);
 
-    ftl::linearVector<int, 3> aliasCube;
+    ftl::linear<int, 3> aliasCube;
     CHECK(aliasCube.resize(2, 2, 2, 5));
     CHECK(aliasCube(1, 1, 1) == 5);
 }
@@ -223,9 +223,9 @@ int main() {
     Test3DUniformAndRagged();
     TestNonTrivialLifetime();
     if (gFailures != 0) {
-        std::fprintf(stderr, "linearVectorTest FAILED (%d errors)\n", gFailures);
+        std::fprintf(stderr, "linearTest FAILED (%d errors)\n", gFailures);
         return 1;
     }
-    std::printf("linearVectorTest PASS\n");
+    std::printf("linearTest PASS\n");
     return 0;
 }

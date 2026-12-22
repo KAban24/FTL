@@ -817,9 +817,9 @@ bool operator!=(const vector<T>& lhs, const vector<T>& rhs) noexcept {
 
 } // namespace ftl
 
-#define FTL_CORE_LINEAR_VECTOR_INTERNAL_INCLUDE 1
-#include "linear_vector.hpp"
-#undef FTL_CORE_LINEAR_VECTOR_INTERNAL_INCLUDE
+#define FTL_CORE_LINEAR_INTERNAL_INCLUDE 1
+#include "linear.hpp"
+#undef FTL_CORE_LINEAR_INTERNAL_INCLUDE
 
 #undef FTL_CORE_VECTOR_NOINLINE
 #undef FTL_CORE_VECTOR_ALWAYS_INLINE

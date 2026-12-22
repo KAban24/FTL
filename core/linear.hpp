@@ -12,8 +12,8 @@
 #include "../memory.hpp"
 #include "container_detail.hpp"
 
-#ifndef FTL_CORE_LINEAR_VECTOR_INTERNAL_INCLUDE
-#error "Include core/vector.hpp instead of core/linear_vector.hpp directly"
+#ifndef FTL_CORE_LINEAR_INTERNAL_INCLUDE
+#error "Include core/vector.hpp instead of core/linear.hpp directly"
 #endif
 
 namespace ftl {
@@ -2231,22 +2231,22 @@ bool operator!=(const vector<vector<T>>& lhs,
 }
 
 template <typename T, Size Dims = 2>
-struct linearVectorSelector {
+struct linearSelector {
     static_assert(Dims == 2 || Dims == 3,
-                  "linearVector supports 2 or 3 dimensions");
+                  "linear supports 2 or 3 dimensions");
 };
 
 template <typename T>
-struct linearVectorSelector<T, 2> {
+struct linearSelector<T, 2> {
     using type = vector<vector<T>>;
 };
 
 template <typename T>
-struct linearVectorSelector<T, 3> {
+struct linearSelector<T, 3> {
     using type = vector<vector<vector<T>>>;
 };
 
 template <typename T, Size Dims = 2>
-using linearVector = typename linearVectorSelector<T, Dims>::type;
+using linear = typename linearSelector<T, Dims>::type;
 
 } // namespace ftl
