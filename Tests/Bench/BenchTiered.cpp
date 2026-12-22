@@ -270,6 +270,8 @@ constexpr std::size_t kD = 32, kY = 64, kX = 64;
 
 Result Vec3DFtlJunior() {
     auto t0 = Clock::now();
+    // 3D ftl::vector specialization does not expose 1-arg resize(d) or
+    // planeProxy::resize(r), so junior code uses the sized constructor.
     ftl::vector<ftl::vector<ftl::vector<int>>> c(kD, kY, kX);
     for (std::size_t z = 0; z < kD; ++z)
         for (std::size_t y = 0; y < kY; ++y)

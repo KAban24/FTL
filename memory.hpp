@@ -1310,22 +1310,29 @@ inline const void* FindByte(const void* data, int value, Size count) noexcept {
     !defined(FTL_SIMD_DISABLE_SSE2)
     if (count <= 64) {
         const __m128i needle = _mm_set1_epi8(static_cast<char>(target));
+        if (count <= 32) {
+            const __m128i c0 = _mm_loadu_si128(
+                reinterpret_cast<const __m128i*>(bytes));
+            const __m128i c1 = _mm_loadu_si128(
+                reinterpret_cast<const __m128i*>(bytes + count - 16));
+            const unsigned m0 = static_cast<unsigned>(
+                _mm_movemask_epi8(_mm_cmpeq_epi8(c0, needle)));
+            const unsigned m1 = static_cast<unsigned>(
+                _mm_movemask_epi8(_mm_cmpeq_epi8(c1, needle)));
+            if (m0 != 0) {
+                return bytes + static_cast<Size>(__builtin_ctz(m0));
+            }
+            if (m1 != 0) {
+                return bytes + count - 16 + static_cast<Size>(__builtin_ctz(m1));
+            }
+            return nullptr;
+        }
         const __m128i c0 = _mm_loadu_si128(
             reinterpret_cast<const __m128i*>(bytes));
         const unsigned m0 = static_cast<unsigned>(
             _mm_movemask_epi8(_mm_cmpeq_epi8(c0, needle)));
         if (m0 != 0) {
             return bytes + static_cast<Size>(__builtin_ctz(m0));
-        }
-        if (count <= 32) {
-            const __m128i c1 = _mm_loadu_si128(
-                reinterpret_cast<const __m128i*>(bytes + count - 16));
-            const unsigned m1 = static_cast<unsigned>(
-                _mm_movemask_epi8(_mm_cmpeq_epi8(c1, needle)));
-            if (m1 != 0) {
-                return bytes + count - 16 + static_cast<Size>(__builtin_ctz(m1));
-            }
-            return nullptr;
         }
         const __m128i c1 = _mm_loadu_si128(
             reinterpret_cast<const __m128i*>(bytes + 16));

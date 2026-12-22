@@ -632,6 +632,52 @@ private:
 #endif
         }
 #endif
+#if defined(__SSE2__) && defined(__x86_64__) && \
+    !defined(FTL_SIMD_DISABLE_SSE2) && \
+    (defined(__GNUC__) || defined(__clang__))
+        {
+            const Size total = lastStart + needleLength;
+            if (total >= 17 && total <= 32) {
+                typedef char FtlStringFindVec16b
+                    __attribute__((vector_size(16)));
+                const char firstChar = static_cast<char>(first);
+                const FtlStringFindVec16b firstPat = {
+                    firstChar, firstChar, firstChar, firstChar,
+                    firstChar, firstChar, firstChar, firstChar,
+                    firstChar, firstChar, firstChar, firstChar,
+                    firstChar, firstChar, firstChar, firstChar,
+                };
+                FtlStringFindVec16b h0, h1;
+                __builtin_memcpy(&h0, bytes, 16);
+                const Size tailOff = total - 16;
+                __builtin_memcpy(&h1, bytes + tailOff, 16);
+                const Uint32 m0 = static_cast<Uint32>(
+                    __builtin_ia32_pmovmskb128(h0 == firstPat));
+                const Uint32 m1 = static_cast<Uint32>(
+                    __builtin_ia32_pmovmskb128(h1 == firstPat));
+                const Uint64 combined =
+                    static_cast<Uint64>(m0) |
+                    (static_cast<Uint64>(m1) << static_cast<unsigned>(tailOff));
+                const Uint64 endMask = (lastStart + 1 >= 64)
+                    ? ~0ULL
+                    : ((1ULL << static_cast<unsigned>(lastStart + 1)) - 1ULL);
+                const Uint64 startMask = (start >= 64)
+                    ? 0ULL
+                    : ~((1ULL << static_cast<unsigned>(start)) - 1ULL);
+                Uint64 candidates = combined & endMask & startMask;
+                while (candidates != 0) {
+                    const Size candidate =
+                        static_cast<Size>(__builtin_ctzll(candidates));
+                    if (ftl::mem::Equal(bytes + candidate + 1, needle + 1,
+                                        needleLength - 1)) {
+                        return candidate;
+                    }
+                    candidates &= candidates - 1ULL;
+                }
+                return kInvalidIndex;
+            }
+        }
+#endif
         const Uint16 wanted = ftl::mem::detail::LoadU16Unaligned(needle);
         for (Size i = start; i <= lastStart; ++i) {
             if (ftl::mem::detail::LoadU16Unaligned(bytes + i) == wanted &&
