@@ -447,20 +447,8 @@ public:
                 slot = (slot + 1) & mask;
             }
         }
-        const Size existing = FindIndex(key, keyHash);
-        if (existing != kInvalidIndex) {
-            if (AddressInEntries(static_cast<const void*>(&value)) ||
-                map_detail::CopyStateCheckableV<V>) {
-                map_detail::AliasedStage<V> safeValue;
-                if (!safeValue.Build(value)) {
-                    return false;
-                }
-                entries_[existing].value = safeValue.MoveOut();
-            } else {
-                entries_[existing].value = value;
-            }
-            return true;
-        }
+        // Reaching here means either the table is empty or the probe loop
+        // stopped at an empty slot, so the key is guaranteed not present.
         if (AddressInEntries(static_cast<const void*>(&key)) ||
             AddressInEntries(static_cast<const void*>(&value))) {
             InsertPreparation preparation;
@@ -800,9 +788,24 @@ public:
     V& operator[](const K& key) noexcept {
         DebugTouch("operator[]");
         const Size keyHash = hash<K>{}(key);
-        const Size existing = FindIndex(key, keyHash);
-        if (existing != kInvalidIndex) {
-            return entries_[existing].value;
+        if (capacity_ != 0) {
+            const ProbeResult probe = FindSlotOrHole(key, keyHash);
+            if (probe.found) {
+                return entries_[probe.slot].value;
+            }
+            if (size_ + 1 <= LoadLimit(capacity_) &&
+                !AddressInEntries(static_cast<const void*>(&key))) {
+                Entry* entry = ::new (
+                    ftl::Place, static_cast<void*>(entries_ + probe.slot))
+                    Entry{key, V{}, keyHash};
+                if (!map_detail::CopyStateOk(key, entry->key)) {
+                    entry->~Entry();
+                    return OomFallback();
+                }
+                BitSet(states_, probe.slot);
+                ++size_;
+                return entry->value;
+            }
         }
         Size slot = kInvalidIndex;
         if (AddressInEntries(static_cast<const void*>(&key))) {

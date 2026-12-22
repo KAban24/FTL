@@ -1323,9 +1323,7 @@ inline const void* FindByte(const void* data, int value, Size count) noexcept {
             const unsigned m1 = static_cast<unsigned>(
                 _mm_movemask_epi8(_mm_cmpeq_epi8(c1, needle)));
             if (m1 != 0) {
-                const Size pos =
-                    count - 16 + static_cast<Size>(__builtin_ctz(m1));
-                return pos >= 16 ? bytes + pos : nullptr;
+                return bytes + count - 16 + static_cast<Size>(__builtin_ctz(m1));
             }
             return nullptr;
         }
@@ -1336,24 +1334,29 @@ inline const void* FindByte(const void* data, int value, Size count) noexcept {
         if (m1 != 0) {
             return bytes + 16 + static_cast<Size>(__builtin_ctz(m1));
         }
+        if (count <= 48) {
+            const __m128i c2 = _mm_loadu_si128(
+                reinterpret_cast<const __m128i*>(bytes + count - 16));
+            const unsigned m2 = static_cast<unsigned>(
+                _mm_movemask_epi8(_mm_cmpeq_epi8(c2, needle)));
+            if (m2 != 0) {
+                return bytes + count - 16 + static_cast<Size>(__builtin_ctz(m2));
+            }
+            return nullptr;
+        }
         const __m128i c2 = _mm_loadu_si128(
             reinterpret_cast<const __m128i*>(bytes + 32));
         const unsigned m2 = static_cast<unsigned>(
             _mm_movemask_epi8(_mm_cmpeq_epi8(c2, needle)));
         if (m2 != 0) {
-            const Size pos = 32 + static_cast<Size>(__builtin_ctz(m2));
-            return pos < count ? bytes + pos : nullptr;
+            return bytes + 32 + static_cast<Size>(__builtin_ctz(m2));
         }
-        if (count > 48) {
-            const __m128i c3 = _mm_loadu_si128(
-                reinterpret_cast<const __m128i*>(bytes + count - 16));
-            const unsigned m3 = static_cast<unsigned>(
-                _mm_movemask_epi8(_mm_cmpeq_epi8(c3, needle)));
-            if (m3 != 0) {
-                const Size pos =
-                    count - 16 + static_cast<Size>(__builtin_ctz(m3));
-                return pos < count ? bytes + pos : nullptr;
-            }
+        const __m128i c3 = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(bytes + count - 16));
+        const unsigned m3 = static_cast<unsigned>(
+            _mm_movemask_epi8(_mm_cmpeq_epi8(c3, needle)));
+        if (m3 != 0) {
+            return bytes + count - 16 + static_cast<Size>(__builtin_ctz(m3));
         }
         return nullptr;
     }

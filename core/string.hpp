@@ -372,11 +372,19 @@ public:
 #endif
         }
 #endif
+#if FTL_CORE_STRING_INLINE_WORDS
+        const Size total = static_cast<Size>(Storage_.Heap_.Size);
+        if (start >= total) {
+            return kInvalidIndex;
+        }
+        const char* bytes = Storage_.Heap_.Data;
+#else
         const Size total = size();
         if (start >= total) {
             return kInvalidIndex;
         }
         const char* bytes = data();
+#endif
         const void* match = ftl::mem::FindByte(
             bytes + start, static_cast<unsigned char>(value), total - start);
         if (match == nullptr) {

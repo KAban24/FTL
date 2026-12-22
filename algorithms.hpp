@@ -484,7 +484,7 @@ inline void RadixSortSmall(T* data, SizeType count) {
     }
 }
 
-constexpr unsigned kRadixInnerBits = 10;
+constexpr unsigned kRadixInnerBits = 8;
 constexpr unsigned kRadixSmallTopBits = 12;
 constexpr unsigned kRadixLargeTopBits = 8;
 constexpr unsigned kRadixSmallTopThreshold = 24576;
