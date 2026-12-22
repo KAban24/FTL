@@ -161,17 +161,37 @@ int main() {
                               gOutput, tag);
             return static_cast<Uint8>(tag[0] ^ gOutput[0]);
         });
+        Bench("aes128-gcm-open", size, [&]() {
+            const bool ok = gcm128.Open(nonce, 12u, aad, sizeof(aad), gOutput,
+                                        size, tag, gRestored);
+            if (!ok) {
+                std::fprintf(stderr, "FAIL: aes128-gcm-open auth failed\n");
+                std::abort();
+            }
+            return gRestored[0];
+        });
         Bench("aes256-gcm-seal", size, [&]() {
             (void)gcm256.Seal(nonce, 12u, aad, sizeof(aad), gInput, size,
                               gOutput, tag);
             return static_cast<Uint8>(tag[0] ^ gOutput[0]);
         });
-        Bench("aes128-gcm-open", size, [&]() {
-            const bool ok = gcm128.Open(nonce, 12u, aad, sizeof(aad), gOutput,
+        Bench("aes256-gcm-open", size, [&]() {
+            const bool ok = gcm256.Open(nonce, 12u, aad, sizeof(aad), gOutput,
                                         size, tag, gRestored);
-            return static_cast<Uint8>(ok ? gRestored[0] : 1u);
+            if (!ok) {
+                std::fprintf(stderr, "FAIL: aes256-gcm-open auth failed\n");
+                std::abort();
+            }
+            return gRestored[0];
         });
     }
+
+    Bench("pbkdf2-hmac-sha256-1000", 1000u, [&]() {
+        u8 out[32];
+        (void)crypto::Pbkdf2HmacSha256(key, 32u, nonce, 12u, 1000u, out,
+                                       sizeof(out));
+        return out[0];
+    });
 
     crypto::AsconAead128 ascon;
     (void)ascon.Init(key, 16u);

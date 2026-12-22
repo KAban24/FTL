@@ -689,8 +689,18 @@ void* GrowLargeMapping(State& state, LargeHeader* header, Size newLive,
     const int flags =
         (allowMove && alignment <= state.PageSize) ? MREMAP_MAYMOVE : 0;
 #if FTL_SYS_RAW_LINUX && !FTL_SYS_TSAN
+#if defined(__x86_64__)
+    constexpr long kSysMremap = 25;
+#elif defined(__aarch64__) || defined(__riscv)
+    constexpr long kSysMremap = 216;
+#else
+    constexpr long kSysMremap = -1;
+#endif
+    if (kSysMremap < 0) {
+        return nullptr;
+    }
     const long rawMoved = ftl::sys::RawSyscall(
-        25, static_cast<long>(static_cast<long>(oldBase)),
+        kSysMremap, static_cast<long>(oldBase),
         static_cast<long>(oldReserved), static_cast<long>(newReserved),
         static_cast<long>(flags));
     if (rawMoved < 0) {
@@ -1506,6 +1516,7 @@ void Heap::DeallocDebug(void* pointer) noexcept {
             detail::ReportError(AllocErrorCode::BufferOverflow, pointer,
                                 header->Requested, header->BlockSize,
                                 "small block overflow");
+            return;
         }
         if (header->LeakPrev != nullptr) {
             header->LeakPrev->LeakNext = header->LeakNext;
@@ -1575,6 +1586,7 @@ void Heap::DeallocDebug(void* pointer) noexcept {
         detail::ReportError(AllocErrorCode::BufferOverflow, pointer,
                             header->Requested, header->Reserved,
                             "large block overflow");
+        return;
     }
     const Size requested = header->Requested;
     detail::UnlinkLarge(State_, header);

@@ -397,7 +397,7 @@ public:
     static constexpr usize kBlockSize = 64;
 
     HmacSha256() noexcept
-        : ipad_{}, opad_{}, initialized_(false), finalized_(false) {}
+        : innerMid_{}, outerMid_{}, initialized_(false), finalized_(false) {}
 
     ~HmacSha256() noexcept { Zeroize(); }
 
@@ -424,27 +424,34 @@ public:
         } else if (keyLen != 0) {
             detail::CryptoCopy(keyBlock, static_cast<const u8*>(key), keyLen);
         }
+        u8 pad[kBlockSize];
         for (usize i = 0; i < kBlockSize; ++i) {
-            ipad_[i] = static_cast<u8>(keyBlock[i] ^ 0x36u);
-            opad_[i] = static_cast<u8>(keyBlock[i] ^ 0x5cu);
+            pad[i] = static_cast<u8>(keyBlock[i] ^ 0x36u);
         }
+        innerMid_.Init();
+        const bool innerOk = innerMid_.Update(pad, kBlockSize);
+        for (usize i = 0; i < kBlockSize; ++i) {
+            pad[i] = static_cast<u8>(keyBlock[i] ^ 0x5cu);
+        }
+        outerMid_.Init();
+        const bool outerOk = outerMid_.Update(pad, kBlockSize);
+        detail::CryptoSecureZero(pad, sizeof(pad));
         detail::CryptoSecureZero(keyBlock, sizeof(keyBlock));
+        if (!innerOk || !outerOk) {
+            Zeroize();
+            return false;
+        }
         initialized_ = true;
         Reset();
         return true;
     }
 
-    // Restores the state right after Init (keeps the pads).
+    // Restores the precomputed inner midstate right after Init.
     void Reset() noexcept {
         if (!initialized_) {
             return;
         }
-        inner_.Init();
-        if (!inner_.Update(ipad_, kBlockSize)) {
-            initialized_ = false;
-            Zeroize();
-            return;
-        }
+        inner_ = innerMid_;
         finalized_ = false;
     }
 
@@ -464,9 +471,8 @@ public:
             detail::CryptoSecureZero(innerDigest, sizeof(innerDigest));
             return false;
         }
-        Sha256 outer;
-        if (!outer.Update(opad_, kBlockSize) ||
-            !outer.Update(innerDigest, sizeof(innerDigest)) ||
+        Sha256 outer = outerMid_;
+        if (!outer.Update(innerDigest, sizeof(innerDigest)) ||
             !outer.Final(mac)) {
             detail::CryptoSecureZero(innerDigest, sizeof(innerDigest));
             Zeroize();
@@ -493,8 +499,8 @@ public:
 
 private:
     Sha256 inner_;
-    u8 ipad_[kBlockSize];
-    u8 opad_[kBlockSize];
+    Sha256 innerMid_;
+    Sha256 outerMid_;
     bool initialized_;
     bool finalized_;
 };
@@ -614,11 +620,15 @@ inline bool Pbkdf2HmacSha256(const void* password, usize passwordLen,
     u8 u[Sha256::kDigestSize];
     u8 next[Sha256::kDigestSize];
     u8 acc[Sha256::kDigestSize];
+    HmacSha256 hmac;
+    if (!hmac.Init(password, passwordLen)) {
+        return false;
+    }
     while (produced < outLen) {
         u8 indexBytes[4];
         detail::CryptoStoreBE32(indexBytes, blockIndex);
-        HmacSha256 hmac;
-        if (!hmac.Init(password, passwordLen) || !hmac.Update(salt, saltLen) ||
+        hmac.Reset();
+        if (!hmac.Update(salt, saltLen) ||
             !hmac.Update(indexBytes, sizeof(indexBytes)) || !hmac.Final(u)) {
             detail::CryptoSecureZero(u, sizeof(u));
             detail::CryptoSecureZero(next, sizeof(next));
@@ -627,8 +637,8 @@ inline bool Pbkdf2HmacSha256(const void* password, usize passwordLen,
         }
         detail::CryptoCopy(acc, u, sizeof(acc));
         for (u32 iteration = 1; iteration < iterations; ++iteration) {
-            if (!HmacSha256::Compute(password, passwordLen, u, sizeof(u),
-                                     next)) {
+            hmac.Reset();
+            if (!hmac.Update(u, sizeof(u)) || !hmac.Final(next)) {
                 detail::CryptoSecureZero(u, sizeof(u));
                 detail::CryptoSecureZero(next, sizeof(next));
                 detail::CryptoSecureZero(acc, sizeof(acc));

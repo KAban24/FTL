@@ -1078,6 +1078,7 @@ FTL_CRYPTO_TARGET_AES_PCLMUL __attribute__((noinline)) inline bool AesGcmSealHw(
     AesGcmHashPowers powers;
     u8 j0[16];
     if (!AesGcmSetupHw(roundKeys, rounds, nonce, nonceLen, &powers, j0)) {
+        CryptoSecureZero(&powers, sizeof(powers));
         CryptoSecureZero(j0, sizeof(j0));
         return false;
     }
@@ -1088,6 +1089,7 @@ FTL_CRYPTO_TARGET_AES_PCLMUL __attribute__((noinline)) inline bool AesGcmSealHw(
     }
     AesGcmFinishTagHw(roundKeys, rounds, &powers, j0, state, aadLen,
                       plaintextLen, tag);
+    CryptoSecureZero(&powers, sizeof(powers));
     CryptoSecureZero(j0, sizeof(j0));
     return true;
 }
@@ -1099,6 +1101,7 @@ FTL_CRYPTO_TARGET_AES_PCLMUL __attribute__((noinline)) inline bool AesGcmOpenHw(
     AesGcmHashPowers powers;
     u8 j0[16];
     if (!AesGcmSetupHw(roundKeys, rounds, nonce, nonceLen, &powers, j0)) {
+        CryptoSecureZero(&powers, sizeof(powers));
         CryptoSecureZero(j0, sizeof(j0));
         return false;
     }
@@ -1108,6 +1111,7 @@ FTL_CRYPTO_TARGET_AES_PCLMUL __attribute__((noinline)) inline bool AesGcmOpenHw(
     bool valid = ConstantTimeEqual(expected, tag, 16);
     CryptoSecureZero(expected, sizeof(expected));
     if (!valid) {
+        CryptoSecureZero(&powers, sizeof(powers));
         CryptoSecureZero(j0, sizeof(j0));
         return false;
     }
@@ -1115,6 +1119,7 @@ FTL_CRYPTO_TARGET_AES_PCLMUL __attribute__((noinline)) inline bool AesGcmOpenHw(
         AesGcmCtrHw(roundKeys, rounds, j0, ciphertext, plaintext,
                     ciphertextLen);
     }
+    CryptoSecureZero(&powers, sizeof(powers));
     CryptoSecureZero(j0, sizeof(j0));
     return true;
 }

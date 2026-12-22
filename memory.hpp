@@ -1128,7 +1128,7 @@ inline bool Avx2Supported() noexcept {
 
 inline void CopyOverlapForward(Byte* dst, const Byte* src, Size count) noexcept {
 #if defined(FTL_MEM_INTERNAL_AVX2)
-    if (Avx2Supported()) {
+    if (count >= Avx2Threshold && Avx2Supported()) {
         CopyForwardOverlapAvx2(dst, src, count);
         return;
     }
@@ -1138,7 +1138,7 @@ inline void CopyOverlapForward(Byte* dst, const Byte* src, Size count) noexcept 
 
 inline void CopyOverlapBackward(Byte* dst, const Byte* src, Size count) noexcept {
 #if defined(FTL_MEM_INTERNAL_AVX2)
-    if (Avx2Supported()) {
+    if (count >= Avx2Threshold && Avx2Supported()) {
         CopyBackwardAvx2(dst, src, count);
         return;
     }
@@ -1306,6 +1306,36 @@ inline const void* FindByte(const void* data, int value, Size count) noexcept {
     if (count <= 16) {
         return detail::FindByteSmall(bytes, target, count);
     }
+#if defined(FTL_MEM_INTERNAL_AVX2) && defined(__x86_64__) && \
+    !defined(FTL_SIMD_DISABLE_SSE2)
+    if (count <= 64) {
+        const __m128i needle = _mm_set1_epi8(static_cast<char>(target));
+        Size offset = 0;
+        while (offset + 16 <= count) {
+            const __m128i chunk = _mm_loadu_si128(
+                reinterpret_cast<const __m128i*>(bytes + offset));
+            const unsigned mask = static_cast<unsigned>(
+                _mm_movemask_epi8(_mm_cmpeq_epi8(chunk, needle)));
+            if (mask != 0) {
+                return bytes + offset +
+                       static_cast<Size>(__builtin_ctz(mask));
+            }
+            offset += 16;
+        }
+        if (offset < count) {
+            const __m128i chunk = _mm_loadu_si128(
+                reinterpret_cast<const __m128i*>(bytes + count - 16));
+            const unsigned mask = static_cast<unsigned>(
+                _mm_movemask_epi8(_mm_cmpeq_epi8(chunk, needle)));
+            if (mask != 0) {
+                const Size pos =
+                    count - 16 + static_cast<Size>(__builtin_ctz(mask));
+                return pos >= offset ? bytes + pos : nullptr;
+            }
+        }
+        return nullptr;
+    }
+#endif
 #if defined(FTL_MEM_INTERNAL_AVX2)
     if (detail::Avx2Supported()) {
         return detail::FindByteAvx2(bytes, target, count);

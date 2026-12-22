@@ -23,7 +23,7 @@ inline constexpr bool IsPowerOfTwo(Size value) noexcept {
 // Smallest power of two >= value and >= minimum; 0 on overflow.
 // Наименьшая степень двойки >= value и >= minimum; 0 при переполнении.
 inline constexpr Size NextPowerOfTwo(Size value, Size minimum) noexcept {
-    Size capacity = minimum;
+    Size capacity = minimum == 0 ? 1 : minimum;
     while (capacity < value) {
         if (capacity > (SizeMax >> 1)) {
             return 0;
@@ -118,7 +118,12 @@ struct DebugThreadOwner {
         if (!IsForeign()) {
             return;
         }
-        DebugCrossThreadHook hook = gDebugCrossThreadHook;
+        DebugCrossThreadHook hook =
+#if defined(__GNUC__) || defined(__clang__)
+            __atomic_load_n(&gDebugCrossThreadHook, __ATOMIC_ACQUIRE);
+#else
+            gDebugCrossThreadHook;
+#endif
         if (hook != nullptr) {
             hook(object, kind, operation);
         }

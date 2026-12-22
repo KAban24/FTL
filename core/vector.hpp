@@ -566,10 +566,12 @@ private:
             return true;
         }
         CopyConstructAt(end_, begin_[currentSize - 1]);
-        ftl::mem::detail::CopyOverlapBackward(
-            reinterpret_cast<Byte*>(begin_ + index + 1),
-            reinterpret_cast<const Byte*>(begin_ + index),
-            (currentSize - index) * sizeof(T));
+        if (currentSize - index > 1) {
+            ftl::mem::detail::CopyOverlapBackward(
+                reinterpret_cast<Byte*>(begin_ + index + 1),
+                reinterpret_cast<const Byte*>(begin_ + index),
+                (currentSize - index - 1) * sizeof(T));
+        }
         begin_[index] = temporary;
         ++end_;
         return true;
@@ -814,6 +816,10 @@ bool operator!=(const vector<T>& lhs, const vector<T>& rhs) noexcept {
 }
 
 } // namespace ftl
+
+#define FTL_CORE_FLAT_VECTOR_INTERNAL_INCLUDE 1
+#include "flat_vector.hpp"
+#undef FTL_CORE_FLAT_VECTOR_INTERNAL_INCLUDE
 
 #undef FTL_CORE_VECTOR_NOINLINE
 #undef FTL_CORE_VECTOR_ALWAYS_INLINE

@@ -848,32 +848,36 @@ public:
         // multiplies by r^4 and the previous state is pre-scaled by r^(4*groups).
         if (size >= 256u && detail::CryptoHasAvx2()) {
             const usize groups = size / (kBlockSize * 4u);
-            u32 base[5];
-            u32 acc[5];
-            u32 scaled[5];
-            for (usize i = 0; i < 5; ++i) {
-                base[i] = rp4_[i];
-            }
-            acc[0] = 1;
-            acc[1] = 0;
-            acc[2] = 0;
-            acc[3] = 0;
-            acc[4] = 0;
-            usize exp = groups;
-            while (exp != 0) {
-                if ((exp & 1u) != 0) {
-                    detail::Poly1305Mul26(acc, acc, base);
+            u32 scaled[5] = {0, 0, 0, 0, 0};
+            const bool hZero =
+                (h_[0] | h_[1] | h_[2] | h_[3] | h_[4]) == 0;
+            if (!hZero) {
+                u32 base[5];
+                u32 acc[5];
+                for (usize i = 0; i < 5; ++i) {
+                    base[i] = rp4_[i];
                 }
-                exp >>= 1u;
-                if (exp != 0) {
-                    detail::Poly1305Mul26(base, base, base);
+                acc[0] = 1;
+                acc[1] = 0;
+                acc[2] = 0;
+                acc[3] = 0;
+                acc[4] = 0;
+                usize exp = groups;
+                while (exp != 0) {
+                    if ((exp & 1u) != 0) {
+                        detail::Poly1305Mul26(acc, acc, base);
+                    }
+                    exp >>= 1u;
+                    if (exp != 0) {
+                        detail::Poly1305Mul26(base, base, base);
+                    }
                 }
+                detail::Poly1305Mul26(scaled, h_, acc);
+                detail::CryptoSecureZero(base, sizeof(base));
+                detail::CryptoSecureZero(acc, sizeof(acc));
             }
-            detail::Poly1305Mul26(scaled, h_, acc);
             detail::Poly1305UpdateAvx2(input, groups, h_, scaled, r_, rp2_,
                                        rp3_, rp4_);
-            detail::CryptoSecureZero(base, sizeof(base));
-            detail::CryptoSecureZero(acc, sizeof(acc));
             detail::CryptoSecureZero(scaled, sizeof(scaled));
             const usize consumed = groups * (kBlockSize * 4u);
             input += consumed;

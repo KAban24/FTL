@@ -725,7 +725,17 @@ constexpr void StableSort(T* data, AlgoSize count, T* scratch, AlgoSize scratchC
     if (data == nullptr || count < 2) {
         return;
     }
-    if (scratch == nullptr || scratchCount < count || data == scratch) {
+    if (scratch == nullptr || scratchCount < count) {
+        algo_detail::InsertionSortRange(data, 0, count, compare);
+        return;
+    }
+    const auto dataAddr = reinterpret_cast<UintPtr>(data);
+    const auto scratchAddr = reinterpret_cast<UintPtr>(scratch);
+    const AlgoSize bytes = count * sizeof(T);
+    const bool overlaps =
+        (dataAddr >= scratchAddr && dataAddr - scratchAddr < bytes) ||
+        (scratchAddr >= dataAddr && scratchAddr - dataAddr < bytes);
+    if (overlaps) {
         algo_detail::InsertionSortRange(data, 0, count, compare);
         return;
     }
@@ -734,19 +744,38 @@ constexpr void StableSort(T* data, AlgoSize count, T* scratch, AlgoSize scratchC
         algo_detail::InsertionSortRange(data, 0, count, compare);
         return;
     }
+    for (AlgoSize left = 0; left < count; ) {
+        const AlgoSize rem = count - left;
+        const AlgoSize run = rem < kMergeThreshold ? rem : kMergeThreshold;
+        algo_detail::InsertionSortRange(data, left, left + run, compare);
+        if (rem <= kMergeThreshold) {
+            break;
+        }
+        left += run;
+    }
     T* source = data;
     T* destination = scratch;
-    for (AlgoSize width = 1; width < count; width *= 2) {
-        for (AlgoSize left = 0; left < count; left += width * 2) {
-            AlgoSize midSize = left + width;
-            AlgoSize mid = midSize < count ? midSize : count;
-            AlgoSize rightSize = mid + width;
-            AlgoSize right = rightSize < count ? rightSize : count;
+    for (AlgoSize width = kMergeThreshold; width < count; ) {
+        const AlgoSize step =
+            width > (static_cast<AlgoSize>(-1) >> 1) ? count : width * 2;
+        for (AlgoSize left = 0; left < count; ) {
+            const AlgoSize rem = count - left;
+            const AlgoSize mid = rem > width ? left + width : count;
+            const AlgoSize rightRem = count - mid;
+            const AlgoSize right = rightRem > width ? mid + width : count;
             algo_detail::MergeRanges(source, destination, left, mid, right, compare);
+            if (rem <= step) {
+                break;
+            }
+            left += step;
         }
         T* temporary = source;
         source = destination;
         destination = temporary;
+        if (width >= count - width) {
+            break;
+        }
+        width = step;
     }
     if (source != data) {
         for (AlgoSize i = 0; i < count; ++i) {

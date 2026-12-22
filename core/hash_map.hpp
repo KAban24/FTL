@@ -43,17 +43,33 @@ inline Uint64 HashStringBytes(const Uint8* bytes, Size total) noexcept {
         result = (result ^ static_cast<Uint32>(bytes[1])) * 16777619u;
         result = (result ^ static_cast<Uint32>(bytes[2])) * 16777619u;
         result = (result ^ static_cast<Uint32>(bytes[3])) * 16777619u;
+        result ^= result >> 16u;
+        result *= 0x85ebca6bu;
+        result ^= result >> 13u;
         return static_cast<Uint64>(result);
     }
     if (total == 3) {
         result = (result ^ static_cast<Uint32>(bytes[0])) * 16777619u;
         result = (result ^ static_cast<Uint32>(bytes[1])) * 16777619u;
         result = (result ^ static_cast<Uint32>(bytes[2])) * 16777619u;
+        result ^= result >> 16u;
+        result *= 0x85ebca6bu;
+        result ^= result >> 13u;
         return static_cast<Uint64>(result);
     }
     if (total == 2) {
         result = (result ^ static_cast<Uint32>(bytes[0])) * 16777619u;
         result = (result ^ static_cast<Uint32>(bytes[1])) * 16777619u;
+        result ^= result >> 16u;
+        result *= 0x85ebca6bu;
+        result ^= result >> 13u;
+        return static_cast<Uint64>(result);
+    }
+    if (total == 1) {
+        result = (result ^ static_cast<Uint32>(bytes[0])) * 16777619u;
+        result ^= result >> 16u;
+        result *= 0x85ebca6bu;
+        result ^= result >> 13u;
         return static_cast<Uint64>(result);
     }
     Uint64 hash = kFnvOffset ^
@@ -647,10 +663,16 @@ public:
 
     void clear() noexcept {
         DebugTouch("clear");
-        if (entries_ != nullptr) {
-            for (Size i = 0; i < capacity_; ++i) {
-                if (IsOccupiedAt(i)) {
-                    entries_[i].~Entry();
+        if constexpr (!ftl::IsTriviallyDestructibleV<Entry>) {
+            if (entries_ != nullptr && states_ != nullptr) {
+                const Size words = StateWordCount(capacity_);
+                for (Size wordIndex = 0; wordIndex < words; ++wordIndex) {
+                    Uint64 bits = states_[wordIndex];
+                    while (bits != 0) {
+                        const unsigned bit = TrailingZeroBit(bits);
+                        bits &= bits - 1;
+                        entries_[(wordIndex << 6) + bit].~Entry();
+                    }
                 }
             }
         }
@@ -820,6 +842,10 @@ private:
 
     static V& OomFallback() noexcept {
         static thread_local V fallback{};
+        if constexpr (ftl::IsDefaultConstructibleV<V> &&
+                      ftl::IsMoveAssignableV<V>) {
+            fallback = V{};
+        }
         return fallback;
     }
 
@@ -994,9 +1020,6 @@ private:
         if (!EnsureInsertCapacity()) {
             return kInvalidIndex;
         }
-        if (capacity_ > kInvalidIndex / sizeof(Entry)) {
-            return kInvalidIndex;
-        }
         const Size mask = capacity_ - 1;
         Size slot = SlotForHash(keyHash, mask);
         for (;;) {
@@ -1057,14 +1080,30 @@ private:
         if (!reserve(other.size_)) {
             return false;
         }
-        for (Size i = 0; i < other.capacity_; ++i) {
-            if (!other.IsOccupiedAt(i)) {
-                continue;
-            }
-            const Entry& entry = other.entries_[i];
-            if (!insert(entry.key, entry.value)) {
-                clear();
-                return false;
+        const Size mask = capacity_ - 1;
+        const Size words = StateWordCount(other.capacity_);
+        for (Size wordIndex = 0; wordIndex < words; ++wordIndex) {
+            Uint64 bits = other.states_[wordIndex];
+            while (bits != 0) {
+                const unsigned bit = TrailingZeroBit(bits);
+                bits &= bits - 1;
+                const Size srcIndex = (wordIndex << 6) + bit;
+                const Entry& src = other.entries_[srcIndex];
+                Size slot = SlotForHash(src.hash, mask);
+                while (BitIsSet(states_, slot)) {
+                    slot = (slot + 1) & mask;
+                }
+                Entry* dst = ::new (
+                    ftl::Place, static_cast<void*>(entries_ + slot))
+                    Entry{src.key, src.value, src.hash};
+                if (!map_detail::CopyStateOk(src.key, dst->key) ||
+                    !map_detail::CopyStateOk(src.value, dst->value)) {
+                    dst->~Entry();
+                    clear();
+                    return false;
+                }
+                BitSet(states_, slot);
+                ++size_;
             }
         }
         return true;
@@ -1072,9 +1111,17 @@ private:
 
     void Release() noexcept {
         if (entries_ != nullptr) {
-            for (Size i = 0; i < capacity_; ++i) {
-                if (IsOccupiedAt(i)) {
-                    entries_[i].~Entry();
+            if constexpr (!ftl::IsTriviallyDestructibleV<Entry>) {
+                if (states_ != nullptr) {
+                    const Size words = StateWordCount(capacity_);
+                    for (Size wordIndex = 0; wordIndex < words; ++wordIndex) {
+                        Uint64 bits = states_[wordIndex];
+                        while (bits != 0) {
+                            const unsigned bit = TrailingZeroBit(bits);
+                            bits &= bits - 1;
+                            entries_[(wordIndex << 6) + bit].~Entry();
+                        }
+                    }
                 }
             }
             core_detail::FreeStorage(entries_);

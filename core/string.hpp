@@ -853,7 +853,15 @@ private:
     // Reads only count bytes (0..8) and packs them little-endian with zero tail.
     FTL_CORE_STRING_ALWAYS_INLINE static Uint64 LoadBytesPadded(
         const char* bytes, Size count) noexcept {
-        if (count >= 2 && count <= 4) {
+        if (count >= 5) {
+            Uint64 result = static_cast<Uint64>(LoadU32(bytes));
+            const Uint32 tail = LoadU32(bytes + count - 4);
+            const unsigned shift =
+                (8u - static_cast<unsigned>(count)) * 8u;
+            result |= (static_cast<Uint64>(tail) >> shift) << 32;
+            return result;
+        }
+        if (count >= 2) {
             const unsigned shift =
                 static_cast<unsigned>(count - 2) * 8u;
             return static_cast<Uint64>(
@@ -861,26 +869,6 @@ private:
                    (static_cast<Uint64>(
                         ftl::mem::detail::LoadU16Unaligned(
                             bytes + count - 2)) << shift);
-        }
-        if (count >= 4) {
-            Uint64 result = static_cast<Uint64>(LoadU32(bytes));
-            if (count > 4) {
-                const Uint32 tail = LoadU32(bytes + count - 4);
-                const unsigned shift =
-                    (8u - static_cast<unsigned>(count)) * 8u;
-                result |= (static_cast<Uint64>(tail) >> shift) << 32;
-            }
-            return result;
-        }
-        if (count >= 2) {
-            Uint64 result =
-                static_cast<Uint64>(static_cast<Uint8>(bytes[0])) |
-                (static_cast<Uint64>(static_cast<Uint8>(bytes[1])) << 8);
-            if (count == 3) {
-                result |= static_cast<Uint64>(
-                              static_cast<Uint8>(bytes[2])) << 16;
-            }
-            return result;
         }
         if (count == 1) {
             return static_cast<Uint64>(static_cast<Uint8>(bytes[0]));
@@ -1013,10 +1001,14 @@ private:
     FTL_CORE_STRING_NOINLINE bool EqualsCStringSlow(
         const char* text) const noexcept {
         const Size total = size();
-        if (ftl::cstr::Len(text) != total) {
-            return false;
+        const char* ptr = data();
+        for (Size i = 0; i < total; ++i) {
+            const char ch = text[i];
+            if (ch == '\0' || ptr[i] != ch) {
+                return false;
+            }
         }
-        return total == 0 || ftl::mem::Compare(data(), text, total) == 0;
+        return text[total] == '\0';
     }
 
     // Replaces this with a copy; false leaves the destination unchanged on OOM.
