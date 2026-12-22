@@ -905,7 +905,11 @@ private:
     }
 
     static V& OomFallback() noexcept {
+#if defined(FTL_NO_TLS)
+        static V fallback{};
+#else
         static thread_local V fallback{};
+#endif
         if constexpr (ftl::IsDefaultConstructibleV<V> &&
                       ftl::IsMoveAssignableV<V>) {
             fallback = V{};

@@ -8,7 +8,28 @@
 #include "../placement.hpp"
 #include "../utility.hpp"
 #include "../memory.hpp"
-#include "../mt.hpp"
+
+// Unified usermode / driver (kernel, freestanding) feature detection.
+// Единое определение режима usermode / driver (kernel, freestanding).
+#if !defined(FTL_KERNEL_MODE)
+#  if defined(_KERNEL) || defined(_NTDDK_) || defined(_WDMDDK_) || \
+      defined(_NTIFS_) || (defined(__STDC_HOSTED__) && __STDC_HOSTED__ == 0)
+#    define FTL_KERNEL_MODE 1
+#  endif
+#endif
+
+#if !defined(FTL_NO_TLS) && defined(FTL_KERNEL_MODE)
+#  define FTL_NO_TLS 1
+#endif
+
+// Drivers can define FTL_CORE_CUSTOM_ALLOC and provide ftl::core_detail::AllocRaw
+// / FreeRaw (e.g., ExAllocatePool2 / kmalloc / arena) while keeping the exact
+// same includes and container code as usermode.
+// Драйверы могут задать FTL_CORE_CUSTOM_ALLOC и реализовать AllocRaw / FreeRaw,
+// сохраняя те же самые инклюды и код контейнеров, что и в юзермоде.
+#if !defined(FTL_CORE_CUSTOM_ALLOC)
+#  include "../mt.hpp"
+#endif
 
 namespace ftl {
 
@@ -33,20 +54,12 @@ inline constexpr Size NextPowerOfTwo(Size value, Size minimum) noexcept {
     return capacity;
 }
 
-// Raw storage via the thread-safe mt allocator; nullptr on overflow/OOM.
-// Сырое хранилище через потокобезопасный аллокатор mt; nullptr при переполнении/OOM.
-template <typename T>
-[[nodiscard]] inline T* AllocStorage(Size count) noexcept {
-    if (count == 0 || count > kInvalidIndex / sizeof(T)) {
-        return nullptr;
-    }
-    return static_cast<T*>(ftl::mt::alloc(count * sizeof(T), alignof(T)));
-}
-
-inline void FreeStorage(void* pointer) noexcept {
-    ftl::mt::dealloc(pointer);
-}
-
+#if defined(FTL_CORE_CUSTOM_ALLOC)
+inline constexpr Size kAllocMaxSmallHint = 0;
+[[nodiscard]] void* AllocRaw(Size bytes, Size alignment) noexcept;
+void FreeRaw(void* pointer) noexcept;
+#else
+inline constexpr Size kAllocMaxSmallHint = ftl::kAllocMaxSmall;
 [[nodiscard]] inline void* AllocRaw(Size bytes, Size alignment) noexcept {
     if (bytes == 0) {
         return nullptr;
@@ -57,8 +70,23 @@ inline void FreeStorage(void* pointer) noexcept {
 inline void FreeRaw(void* pointer) noexcept {
     ftl::mt::dealloc(pointer);
 }
+#endif
 
-#ifndef NDEBUG
+// Raw storage via the active allocator backend; nullptr on overflow/OOM.
+// Сырое хранилище через активный аллокатор; nullptr при переполнении/OOM.
+template <typename T>
+[[nodiscard]] inline T* AllocStorage(Size count) noexcept {
+    if (count == 0 || count > kInvalidIndex / sizeof(T)) {
+        return nullptr;
+    }
+    return static_cast<T*>(AllocRaw(count * sizeof(T), alignof(T)));
+}
+
+inline void FreeStorage(void* pointer) noexcept {
+    FreeRaw(pointer);
+}
+
+#if !defined(NDEBUG) && !defined(FTL_NO_TLS) && !defined(FTL_CORE_CUSTOM_ALLOC)
 // Debug-only cross-thread container access advice hooks. Core containers stay
 // SF-free: the hook slot defaults to null and SF installs it from advice.hpp.
 // Только debug: хуки подсказок о межпоточном доступе к контейнерам. Ядро не
@@ -144,7 +172,7 @@ struct DebugThreadOwner {
 
 // Zero-size in Release: all guard fields and branches are compiled out.
 // Ноль байт в Release: поля и ветки охраны полностью вырезаны.
-#ifndef NDEBUG
+#if !defined(NDEBUG) && !defined(FTL_NO_TLS) && !defined(FTL_CORE_CUSTOM_ALLOC)
 #define FTL_CORE_DEBUG_OWNER_FIELD \
     ::ftl::core_detail::DebugThreadOwner debugOwner_{};
 #define FTL_CORE_DEBUG_TOUCH(kind, operation) \

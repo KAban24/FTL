@@ -709,8 +709,10 @@ private:
         }
         // Keep the final growth step inside the allocator's fast small-class
         // range when the doubled capacity would spill just past it.
-        if constexpr (sizeof(T) <= ftl::kAllocMaxSmall && alignof(T) <= 16) {
-            const Size smallCap = ftl::kAllocMaxSmall / sizeof(T);
+        if constexpr (core_detail::kAllocMaxSmallHint != 0 &&
+                      sizeof(T) <= core_detail::kAllocMaxSmallHint &&
+                      alignof(T) <= 16) {
+            const Size smallCap = core_detail::kAllocMaxSmallHint / sizeof(T);
             if (newCapacity > smallCap && currentCapacity < smallCap) {
                 newCapacity = smallCap;
             }
