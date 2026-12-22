@@ -366,8 +366,14 @@ public:
                     (lowHits & lowMaskAll) | (highHits & ~lowMaskAll);
                 const Uint64 chosen = chosenAll & (0ULL - chosenAll);
                 const Size base = 8u & static_cast<Size>(~lowMaskAll);
-                return base +
+                const Size candidate =
+                    base +
                     (static_cast<Size>(CountTrailingZeros64(chosen)) >> 3);
+                if (static_cast<Uint8>(Storage_.Inline_[candidate]) == target) {
+                    return candidate;
+                }
+                lowHits &= ~(chosen & lowMaskAll);
+                highHits &= ~(chosen & ~lowMaskAll);
             }
             return kInvalidIndex;
 #endif
@@ -637,8 +643,8 @@ private:
     !defined(FTL_SIMD_DISABLE_SSE2) && \
     (defined(__GNUC__) || defined(__clang__))
         {
-            const Size total = lastStart + needleLength;
-            if (total >= 17 && total <= 32) {
+            const Size totalLen = lastStart + needleLength;
+            if (totalLen >= 17 && totalLen <= 32) {
                 typedef char FtlStringFindVec16b
                     __attribute__((vector_size(16)));
                 const char firstChar = static_cast<char>(first);
@@ -650,7 +656,7 @@ private:
                 };
                 FtlStringFindVec16b h0, h1;
                 __builtin_memcpy(&h0, bytes, 16);
-                const Size tailOff = total - 16;
+                const Size tailOff = totalLen - 16;
                 __builtin_memcpy(&h1, bytes + tailOff, 16);
                 const Uint32 m0 = static_cast<Uint32>(
                     __builtin_ia32_pmovmskb128(h0 == firstPat));
