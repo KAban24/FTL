@@ -729,6 +729,10 @@ constexpr void StableSort(T* data, AlgoSize count, T* scratch, AlgoSize scratchC
         algo_detail::InsertionSortRange(data, 0, count, compare);
         return;
     }
+    if (count > static_cast<AlgoSize>(-1) / sizeof(T)) {
+        algo_detail::InsertionSortRange(data, 0, count, compare);
+        return;
+    }
     const auto dataAddr = reinterpret_cast<UintPtr>(data);
     const auto scratchAddr = reinterpret_cast<UintPtr>(scratch);
     const AlgoSize bytes = count * sizeof(T);

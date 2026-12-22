@@ -775,7 +775,7 @@ public:
 
     Poly1305() noexcept
         : r_{}, rp2_{}, rp3_{}, rp4_{}, h_{}, pad_{}, buffer_{},
-          leftover_(0), initialized_(false), finalized_(false) {}
+          leftover_(0), initialized_(false), finalized_(false), hasData_(false) {}
 
     ~Poly1305() noexcept { Zeroize(); }
 
@@ -818,6 +818,7 @@ public:
         detail::CryptoSecureZero(buffer_, sizeof(buffer_));
         leftover_ = 0;
         finalized_ = false;
+        hasData_ = false;
     }
 
     bool Update(const void* data, usize size) noexcept {
@@ -840,6 +841,7 @@ public:
             size -= take;
             if (leftover_ == kBlockSize) {
                 detail::Poly1305Block(h_, r_, buffer_, 1u << 24);
+                hasData_ = true;
                 leftover_ = 0;
             }
         }
@@ -849,9 +851,7 @@ public:
         if (size >= 256u && detail::CryptoHasAvx2()) {
             const usize groups = size / (kBlockSize * 4u);
             u32 scaled[5] = {0, 0, 0, 0, 0};
-            const bool hZero =
-                (h_[0] | h_[1] | h_[2] | h_[3] | h_[4]) == 0;
-            if (!hZero) {
+            if (hasData_) {
                 u32 base[5];
                 u32 acc[5];
                 for (usize i = 0; i < 5; ++i) {
@@ -879,6 +879,7 @@ public:
             detail::Poly1305UpdateAvx2(input, groups, h_, scaled, r_, rp2_,
                                        rp3_, rp4_);
             detail::CryptoSecureZero(scaled, sizeof(scaled));
+            hasData_ = true;
             const usize consumed = groups * (kBlockSize * 4u);
             input += consumed;
             size -= consumed;
@@ -922,6 +923,7 @@ public:
             h_[2] = h2;
             h_[3] = h3;
             h_[4] = h4;
+            hasData_ = true;
         }
         if (size != 0) {
             detail::CryptoCopy(buffer_, input, size);
@@ -1033,6 +1035,7 @@ private:
     usize leftover_;
     bool initialized_;
     bool finalized_;
+    bool hasData_;
 };
 
 inline bool Poly1305Mac(const void* key, usize keyLen, const void* msg,

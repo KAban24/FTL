@@ -100,7 +100,7 @@ Result VecFtlOptimized() {
     auto t0 = Clock::now();
     ftl::vector<std::uint64_t> v;
     (void)v.resize(kVecN);
-    std::uint64_t* p = v.data();
+    std::uint64_t* __restrict p = v.data();
     for (std::size_t i = 0; i < kVecN; ++i) {
         p[i] = static_cast<std::uint64_t>(i * 3 + 7);
     }
@@ -519,7 +519,7 @@ Result MapStlOptimized() {
     return {cs, kMapOps, NowDiffNs(t0, t1)};
 }
 
-// ---------------- 5. Sort (integral 500k) ----------------
+// ---------------- 5. Sort (integral 200k) ----------------
 constexpr std::size_t kSortN = 200000;
 
 std::vector<std::uint64_t> MakeSortPattern() {
@@ -724,7 +724,7 @@ const BenchCase kCases[] = {
     {"sort_u64_200k",
      {SortFtlJunior, SortFtlStandard, SortFtlOptimized},
      {SortStlJunior, SortStlStandard, SortStlOptimized}},
-    {"string_sso_find",
+    {"string_heap_find",
      {StrFtlJunior, StrFtlStandard, StrFtlOptimized},
      {StrStlJunior, StrStlStandard, StrStlOptimized}},
 };

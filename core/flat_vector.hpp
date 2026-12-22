@@ -700,6 +700,9 @@ public:
             return true;
         }
         rowCount_ = newRows;
+        if (rowCount_ > rowCap_) {
+            rowCap_ = rowCount_;
+        }
         mode_ = FlatLayoutMode::Uniform;
         return true;
     }
@@ -776,12 +779,18 @@ public:
         DebugTouch("push_back");
         if (mode_ == FlatLayoutMode::Empty) {
             rowCount_ = 1;
+            if (rowCount_ > rowCap_) {
+                rowCap_ = rowCount_;
+            }
             uniformCols_ = 0;
             mode_ = FlatLayoutMode::Uniform;
             return true;
         }
         if (mode_ == FlatLayoutMode::Uniform && uniformCols_ == 0) {
             ++rowCount_;
+            if (rowCount_ > rowCap_) {
+                rowCap_ = rowCount_;
+            }
             return true;
         }
         if (!EnsureRagged()) {
@@ -1273,6 +1282,9 @@ private:
         if (!EnsureRagged()) {
             return false;
         }
+        if (rows_[row].size == kInvalidIndex) {
+            return false;
+        }
         if (!EnsureRowSlack(row, rows_[row].size + 1)) {
             return false;
         }
@@ -1289,6 +1301,9 @@ private:
     bool RowPushBackMove(Size row, T&& value) noexcept {
         T tmp(ftl::Move(value));
         if (!EnsureRagged()) {
+            return false;
+        }
+        if (rows_[row].size == kInvalidIndex) {
             return false;
         }
         if (!EnsureRowSlack(row, rows_[row].size + 1)) {
@@ -1652,9 +1667,11 @@ public:
     }
 
     vector& operator=(const vector& other) noexcept {
+        DebugTouch("copy assign");
         if (this == &other) {
             return *this;
         }
+        other.DebugTouch("copy assign");
         vector copy;
         if (!copy.CopyFrom(other)) {
             return *this;
@@ -1666,6 +1683,7 @@ public:
     }
 
     vector& operator=(vector&& other) noexcept {
+        DebugTouch("move assign");
         if (this == &other) {
             return *this;
         }
@@ -1885,6 +1903,8 @@ public:
     }
 
     void swap(vector& other) noexcept {
+        DebugTouch("swap");
+        other.DebugTouch("swap");
         ftl::Swap(data_, other.data_);
         ftl::Swap(dataSize_, other.dataSize_);
         ftl::Swap(dataCap_, other.dataCap_);
@@ -2010,6 +2030,9 @@ private:
         }
         const Size globalRow = planes_[z].rowOffset + y;
         flat_detail::RowMeta& rm = rowMetas_[globalRow];
+        if (rm.size == kInvalidIndex) {
+            return false;
+        }
         if (rm.size == rm.cap) {
             const Size newRowCap = flat_detail::NextCap(rm.cap, rm.size + 1);
             const Size delta = newRowCap - rm.cap;
@@ -2095,9 +2118,28 @@ private:
             return true;
         }
         if (other.mode_ == FlatLayoutMode::Uniform) {
-            return resize(other.planeCount_, other.uniformRows_,
-                          other.uniformCols_) &&
-                   CopyUniformData(other);
+            Size dr = 0;
+            Size total = 0;
+            if (flat_detail::MulOverflow(other.planeCount_, other.uniformRows_,
+                                         dr) ||
+                flat_detail::MulOverflow(dr, other.uniformCols_, total)) {
+                return false;
+            }
+            T* newData = total > 0 ? core_detail::AllocStorage<T>(total) : nullptr;
+            if (total > 0 && newData == nullptr) {
+                return false;
+            }
+            if (total > 0) {
+                flat_detail::CopyElements(newData, other.data_, total);
+            }
+            data_ = newData;
+            dataSize_ = total;
+            dataCap_ = total;
+            planeCount_ = other.planeCount_;
+            uniformRows_ = other.uniformRows_;
+            uniformCols_ = other.uniformCols_;
+            mode_ = FlatLayoutMode::Uniform;
+            return true;
         }
         flat_detail::PlaneMeta* pm =
             core_detail::AllocStorage<flat_detail::PlaneMeta>(other.planeCount_);
@@ -2152,14 +2194,6 @@ private:
         uniformRows_ = 0;
         uniformCols_ = 0;
         mode_ = FlatLayoutMode::Ragged;
-        return true;
-    }
-    bool CopyUniformData(const vector& other) noexcept {
-        if (dataSize_ == 0) {
-            return true;
-        }
-        DestroyAll();
-        flat_detail::CopyElements(data_, other.data_, dataSize_);
         return true;
     }
 

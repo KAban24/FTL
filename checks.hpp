@@ -621,7 +621,12 @@ struct DebugThreadOwner {
         if (!IsForeign()) {
             return;
         }
-        DebugCrossThreadHook hook = gDebugCrossThreadHook;
+        DebugCrossThreadHook hook =
+#if defined(__GNUC__) || defined(__clang__)
+            __atomic_load_n(&gDebugCrossThreadHook, __ATOMIC_ACQUIRE);
+#else
+            gDebugCrossThreadHook;
+#endif
         if (hook != nullptr) {
             hook(object, kind, operation);
         }

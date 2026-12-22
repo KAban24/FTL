@@ -577,13 +577,29 @@ inline void OnSfCrossThreadAccess(
 }
 
 inline void InstallHooks() noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(&::ftl::core_detail::gDebugCrossThreadHook,
+                     &OnCoreCrossThreadAccess, __ATOMIC_RELEASE);
+    __atomic_store_n(&::ftl::sf::detail::gDebugCrossThreadHook,
+                     &OnSfCrossThreadAccess, __ATOMIC_RELEASE);
+#else
     ::ftl::core_detail::gDebugCrossThreadHook = &OnCoreCrossThreadAccess;
     ::ftl::sf::detail::gDebugCrossThreadHook = &OnSfCrossThreadAccess;
+#endif
 }
 
 inline void UninstallHooks() noexcept {
+#if defined(__GNUC__) || defined(__clang__)
+    __atomic_store_n(&::ftl::core_detail::gDebugCrossThreadHook,
+                     static_cast<::ftl::core_detail::DebugCrossThreadHook>(nullptr),
+                     __ATOMIC_RELEASE);
+    __atomic_store_n(&::ftl::sf::detail::gDebugCrossThreadHook,
+                     static_cast<::ftl::sf::detail::DebugCrossThreadHook>(nullptr),
+                     __ATOMIC_RELEASE);
+#else
     ::ftl::core_detail::gDebugCrossThreadHook = nullptr;
     ::ftl::sf::detail::gDebugCrossThreadHook = nullptr;
+#endif
 }
 
 #ifndef FTL_SF_NO_AUTO_INSTALL
