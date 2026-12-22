@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FTL — Freestanding Template Library · v0.5.0-beta</title>
-<meta name="description" content="FTL — Freestanding Template Library (beta v0.5.0-beta): core C++20 release path ftl.hpp + ftl_core with zero SF overhead, optional ftl_sf.hpp SF layer with Debug trap, layer/namespace advisor SF-LAYER-XX and Release soft containment stability, FTL_SAFETY_COMPILE memory+thread safety profile, core Calculator/Battleship projects, STRESS_REPORT.md STL/stress comparison, lowercase-first containers, highload reactor, experimental crypto audit, native syscalls and engine math.">
+<title>FTL — Freestanding Template Library · v0.5.1-beta</title>
+<meta name="description" content="FTL — Freestanding Template Library (beta v0.5.1-beta): core C++20 release path ftl.hpp + ftl_core with zero SF overhead, optional ftl_sf.hpp SF layer with Debug trap, layer/namespace advisor SF-LAYER-XX and Release soft containment stability, FTL_SAFETY_COMPILE memory+thread safety profile, core Calculator/Battleship projects, STRESS_REPORT.md STL/stress comparison, lowercase-first containers, highload reactor, experimental crypto audit, native syscalls and engine math.">
 <meta name="theme-color" content="#101214">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='2' fill='%23181c20'/%3E%3Ctext x='16' y='21' font-family='monospace' font-size='11' font-weight='700' text-anchor='middle' fill='%239ccc65'%3EFTL%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
@@ -15,7 +15,7 @@
   <div class="wrap header-inner">
     <a class="brand" href="index.html" aria-label="FTL">
       <span class="brand-mark">FTL</span>
-      <span class="brand-text"><span class="brand-name">FTL</span><span class="brand-sub" data-i18n="brand.sub">Freestanding Template Library · v0.5.0-beta</span></span>
+      <span class="brand-text"><span class="brand-name">FTL</span><span class="brand-sub" data-i18n="brand.sub">Freestanding Template Library · v0.5.1-beta</span></span>
     </a>
     <nav class="nav" id="primary-nav" aria-label="Primary">
       <a href="index.html" data-nav="index" data-i18n="nav.index">Overview</a>
@@ -41,10 +41,10 @@
   <section class="page-head">
     <div class="wrap">
       <nav class="crumbs" aria-label="Breadcrumb"><span data-i18n="crumbs.ftl">FTL</span><span>/</span><span data-i18n="nav.index">Overview</span></nav>
-      <h1 class="page-title" data-i18n="index.title">FTL — Freestanding Template Library · v0.5.0-beta</h1>
-      <p class="page-lead" data-i18n="index.lead">FTL — Freestanding Template Library (beta v0.5.0-beta): Python-like developer simplicity with two release paths. Core max-speed path: #include "ftl.hpp" and link ftl_core — pure ftl:: with lowercase-first containers ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, print/input, conv/random/time helpers, core ftl::net networking and ftl::crypto, zero SF checks, contracts or logs. Optional SF crutch: ftl_sf.hpp + ftl adds checked containers, contracts, bilingual EN/RU diagnostics and Scheduler/parallel for prototypes, debugging and stable Release builds — Debug fails fast with ftl::Trap() and installs the layer/namespace advisor (SF-LAYER-01..12); Release SF holds bugs via soft containment for stability with EN/RU logs, false returns, thread-local OOB sink and ignored double-free so the program stays alive. Strict compile-time profile: cmake -DFTL_SAFETY_COMPILE=ON forces SF_SAFETY_LEVEL_HARD, defines FTL_SAFETY_COMPILE=1 and runs two nested Debug HARD sanitizer passes (memory ASan+UBSan+LSan, threads TSan, 47 tests each). Includes algorithms, experimental crypto with a 172304-check vector audit, native syscalls, OS wrappers and single-precision math. Zero STL/CRT in library and app code. Engineering manual and status report, not a product landing page.</p>
+      <h1 class="page-title" data-i18n="index.title">FTL — Freestanding Template Library · v0.5.1-beta</h1>
+      <p class="page-lead" data-i18n="index.lead">FTL — Freestanding Template Library (beta v0.5.1-beta): Python-like developer simplicity with two release paths. Core max-speed path: #include "ftl.hpp" and link ftl_core — pure ftl:: with lowercase-first containers ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, print/input, conv/random/time helpers, core ftl::net networking and ftl::crypto, zero SF checks, contracts or logs. Optional SF crutch: ftl_sf.hpp + ftl adds checked containers, contracts, bilingual EN/RU diagnostics and Scheduler/parallel for prototypes, debugging and stable Release builds — Debug fails fast with ftl::Trap() and installs the layer/namespace advisor (SF-LAYER-01..12); Release SF holds bugs via soft containment for stability with EN/RU logs, false returns, thread-local OOB sink and ignored double-free so the program stays alive. Strict compile-time profile: cmake -DFTL_SAFETY_COMPILE=ON forces SF_SAFETY_LEVEL_HARD, defines FTL_SAFETY_COMPILE=1 and runs two nested Debug HARD sanitizer passes (memory ASan+UBSan+LSan, threads TSan, 47 tests each). Includes algorithms, experimental crypto with a 172304-check vector audit, native syscalls, OS wrappers and single-precision math. Zero STL/CRT in library and app code. Engineering manual and status report, not a product landing page.</p>
       <div class="page-meta">
-        <span class="meta-item ok"><span class="dot"></span><span data-i18n="index.meta.beta">Beta v0.5.0-beta</span></span>
+        <span class="meta-item ok"><span class="dot"></span><span data-i18n="index.meta.beta">Beta v0.5.1-beta</span></span>
         <span class="meta-item ok"><span class="dot"></span><span data-i18n="index.meta.verified">Linux x86-64 usermode verified</span></span>
         <span class="meta-item">C++20 · -fno-exceptions -fno-rtti</span>
         <span class="meta-item warn"><span class="dot"></span><span data-i18n="index.meta.crypto">Crypto: experimental, unaudited</span></span>
@@ -167,7 +167,7 @@ int main() {
     <div class="footer-grid">
       <div class="footer-brand">
         <span class="brand-mark">FTL</span>
-        <p data-i18n="footer.about">FTL — Freestanding Template Library (v0.5.0-beta): header-first C++20 runtime with two release paths — core ftl.hpp + ftl_core (ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, zero SF checks, contracts or logs) and optional ftl_sf.hpp + ftl SF layer (checked containers, smart pointers, bilingual EN/RU diagnostics, contracts, Scheduler/parallel; Debug fail-fast trap and layer/namespace advisor SF-LAYER-XX, Release SF holds bugs via soft containment for stability so the program stays alive). Includes print/input, conversion/random/time helpers, highload reactor server, algorithms, experimental crypto with 172304-check vector audit, native syscalls, OS wrappers and math. Zero STL/CRT in library and app code (Tests and opt-in Bridge/StlBridge.hpp may use std). Verified on Linux x86-64 usermode. Repository references: README.md, FOR_LLM.md, CRYPTO_AUDIT.md and STRESS_REPORT.md.</p>
+        <p data-i18n="footer.about">FTL — Freestanding Template Library (v0.5.1-beta): header-first C++20 runtime with two release paths — core ftl.hpp + ftl_core (ftl::vector, ftl::string, ftl::deque, ftl::list, ftl::hashMap, zero SF checks, contracts or logs) and optional ftl_sf.hpp + ftl SF layer (checked containers, smart pointers, bilingual EN/RU diagnostics, contracts, Scheduler/parallel; Debug fail-fast trap and layer/namespace advisor SF-LAYER-XX, Release SF holds bugs via soft containment for stability so the program stays alive). Includes print/input, conversion/random/time helpers, highload reactor server, algorithms, experimental crypto with 172304-check vector audit, native syscalls, OS wrappers and math. Zero STL/CRT in library and app code (Tests and opt-in Bridge/StlBridge.hpp may use std). Verified on Linux x86-64 usermode. Repository references: README.md, FOR_LLM.md, CRYPTO_AUDIT.md and STRESS_REPORT.md.</p>
       </div>
       <div class="footer-col">
         <span class="footer-title" data-i18n="footer.manual">Manual</span>
@@ -185,7 +185,7 @@ int main() {
       </div>
       <div class="footer-col">
         <span class="footer-title" data-i18n="footer.status">Status</span>
-        <span data-i18n="footer.st1">Beta v0.5.0-beta · C++20 · -fno-exceptions -fno-rtti</span>
+        <span data-i18n="footer.st1">Beta v0.5.1-beta · C++20 · -fno-exceptions -fno-rtti</span>
         <span data-i18n="footer.st2">Verified: Linux x86-64 usermode</span>
         <span data-i18n="footer.st3">Crypto: experimental, unaudited</span>
       </div>

@@ -467,8 +467,8 @@ ftl::print("min =", values[0], "max =", values[4]);`;
                 text: B("The repository CMakeLists builds target `ftl_core`. Link your executable against it: `target_link_libraries(hello PRIVATE ftl_core)`. A direct compiler command line is listed on the Community page and in README.md; it needs the core `.cpp` runtime files plus `-pthread -ldl`.",
                         "CMakeLists репозитория собирает цель `ftl_core`. Слинкуйте свой исполняемый файл с ней: `target_link_libraries(hello PRIVATE ftl_core)`. Прямая команда компилятора приведена на странице «Сообщество» и в README.md; ей нужны core-исходники `.cpp` рантайма и флаги `-pthread -ldl`.") },
               { t: "note", kind: "warn", title: B("Beta status", "Статус беты"),
-                text: B("FTL is beta v0.5.0-beta. The API may still change without compatibility shims. Verified target is Linux x86-64 usermode. The core path performs no bounds checks on containers, so validate inputs yourself.",
-                        "FTL — бета v0.5.0-beta. API ещё может меняться без слоёв совместимости. Проверенная цель — Linux x86-64 usermode. Core-путь не проверяет границы контейнеров, поэтому проверяйте входы сами.") }
+                text: B("FTL is beta v0.5.1-beta. The API may still change without compatibility shims. Verified target is Linux x86-64 usermode. The core path performs no bounds checks on containers, so validate inputs yourself.",
+                        "FTL — бета v0.5.1-beta. API ещё может меняться без слоёв совместимости. Проверенная цель — Linux x86-64 usermode. Core-путь не проверяет границы контейнеров, поэтому проверяйте входы сами.") }
             ]
           },
           {

@@ -1,6 +1,6 @@
 # FTL for AI agents (compact contract)
 
-FTL = **Freestanding Template Library** (C++20, beta v0.5.0-beta). Read this
+FTL = **Freestanding Template Library** (C++20, beta v0.5.1-beta). Read this
 first; do not re-derive APIs from memory. If something is not listed here,
 inspect the header before using it.
 
