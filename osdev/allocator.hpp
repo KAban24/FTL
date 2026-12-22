@@ -101,6 +101,9 @@ public:
             storeNext(i, i + 1);
         }
         storeNext(BlockCount - 1, kInvalid);
+        for (Size i = 0; i < kBitmapBytes; ++i) {
+            inUse_[i] = 0;
+        }
         freeHead_ = 0;
         used_ = 0;
     }
@@ -111,6 +114,7 @@ public:
         }
         const Size idx = freeHead_;
         freeHead_ = loadNext(idx);
+        setInUse(idx);
         ++used_;
         return static_cast<void*>(storage_ + idx * kStride);
     }
@@ -130,11 +134,13 @@ public:
             return false;
         }
         const Size idx = rel / kStride;
+        if (!isInUse(idx)) {
+            return false; // Double-free guard.
+        }
+        clearInUse(idx);
         storeNext(idx, freeHead_);
         freeHead_ = idx;
-        if (used_ > 0) {
-            --used_;
-        }
+        --used_;
         return true;
     }
 
@@ -144,6 +150,18 @@ public:
     static constexpr Size capacity() noexcept { return BlockCount; }
 
 private:
+    static constexpr Size kBitmapBytes = (BlockCount + 7u) / 8u;
+
+    bool isInUse(Size idx) const noexcept {
+        return (inUse_[idx >> 3u] & static_cast<Byte>(1u << (idx & 7u))) != 0;
+    }
+    void setInUse(Size idx) noexcept {
+        inUse_[idx >> 3u] = static_cast<Byte>(inUse_[idx >> 3u] | (1u << (idx & 7u)));
+    }
+    void clearInUse(Size idx) noexcept {
+        inUse_[idx >> 3u] = static_cast<Byte>(inUse_[idx >> 3u] & ~(1u << (idx & 7u)));
+    }
+
     void storeNext(Size idx, Size next) noexcept {
         Byte* slot = storage_ + idx * kStride;
         const Byte* src = reinterpret_cast<const Byte*>(&next);
@@ -163,6 +181,7 @@ private:
     }
 
     alignas(16) Byte storage_[kStride * BlockCount]{};
+    Byte inUse_[kBitmapBytes]{};
     Size freeHead_ = kInvalid;
     Size used_ = 0;
 };
