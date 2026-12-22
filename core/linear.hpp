@@ -1632,6 +1632,12 @@ public:
         }
         bool pop_back() noexcept { return owner_->rowPopBack(z_, y_); }
         void clear() noexcept { owner_->rowClear(z_, y_); }
+        bool resize(Size newSize) noexcept {
+            return owner_->rowResize(z_, y_, newSize);
+        }
+        bool resize(Size newSize, const T& fillVal) noexcept {
+            return owner_->rowResizeFill(z_, y_, newSize, fillVal);
+        }
         operator constRowProxy() const noexcept {
             return constRowProxy(owner_, z_, y_);
         }
@@ -1667,6 +1673,9 @@ public:
         }
         constRowProxy operator[](Size y) const noexcept {
             return constRowProxy(owner_, z_, y);
+        }
+        bool resize(Size newRows) noexcept {
+            return owner_->planeResize(z_, newRows);
         }
         operator constPlaneProxy() const noexcept {
             return constPlaneProxy(owner_, z_);
@@ -1807,6 +1816,99 @@ public:
         uniformRows_ = 0;
         uniformCols_ = 0;
         mode_ = linearLayoutMode::empty;
+    }
+
+    bool resize(Size d) noexcept {
+        debugTouch("resize");
+        if (d == planeCount_) {
+            return true;
+        }
+        if (d == 0) {
+            clear();
+            return true;
+        }
+        if (mode_ == linearLayoutMode::ragged) {
+            if (d < planeCount_) {
+                for (Size z = d; z < planeCount_; ++z) {
+                    const Size start = planes_[z].rowOffset;
+                    const Size end = start + planes_[z].rowCount;
+                    for (Size r = start; r < end; ++r) {
+                        linear_detail::destroyElements(
+                            data_, rowMetas_[r].offset,
+                            rowMetas_[r].offset + rowMetas_[r].size);
+                    }
+                }
+                rowMetaCount_ = planes_[d - 1].rowOffset + planes_[d - 1].rowCount;
+                planeCount_ = d;
+                dataSize_ = rowMetaCount_ > 0
+                                ? rowMetas_[rowMetaCount_ - 1].offset +
+                                      rowMetas_[rowMetaCount_ - 1].size
+                                : 0;
+                return true;
+            }
+            linear_detail::planeMeta* newPlanes =
+                core_detail::AllocStorage<linear_detail::planeMeta>(d);
+            if (newPlanes == nullptr) {
+                return false;
+            }
+            for (Size z = 0; z < planeCount_; ++z) {
+                newPlanes[z] = planes_[z];
+            }
+            for (Size z = planeCount_; z < d; ++z) {
+                newPlanes[z] = linear_detail::planeMeta{rowMetaCount_, 0, 0};
+            }
+            if (planes_ != nullptr) {
+                core_detail::FreeStorage(planes_);
+            }
+            planes_ = newPlanes;
+            planeCount_ = d;
+            return true;
+        }
+        if (mode_ == linearLayoutMode::uniform) {
+            if (d < planeCount_) {
+                Size dr = 0;
+                Size newDataSize = 0;
+                if (linear_detail::mulOverflow(d, uniformRows_, dr) ||
+                    linear_detail::mulOverflow(dr, uniformCols_, newDataSize)) {
+                    return false;
+                }
+                linear_detail::destroyElements(data_, newDataSize, dataSize_);
+                dataSize_ = newDataSize;
+                planeCount_ = d;
+                return true;
+            }
+            if (uniformRows_ != 0 && uniformCols_ != 0) {
+                Size dr = 0;
+                Size newDataSize = 0;
+                if (linear_detail::mulOverflow(d, uniformRows_, dr) ||
+                    linear_detail::mulOverflow(dr, uniformCols_, newDataSize)) {
+                    return false;
+                }
+                if (newDataSize > dataCap_) {
+                    const Size newCap =
+                        linear_detail::nextCap(dataCap_, newDataSize);
+                    T* newData = core_detail::AllocStorage<T>(newCap);
+                    if (newData == nullptr) {
+                        return false;
+                    }
+                    if (dataSize_ > 0) {
+                        linear_detail::relocateForward(newData, data_, dataSize_);
+                    }
+                    if (data_ != nullptr) {
+                        core_detail::FreeStorage(data_);
+                    }
+                    data_ = newData;
+                    dataCap_ = newCap;
+                }
+                linear_detail::defaultConstructRange(data_, dataSize_, newDataSize);
+                dataSize_ = newDataSize;
+            }
+            planeCount_ = d;
+            return true;
+        }
+        planeCount_ = d;
+        mode_ = linearLayoutMode::uniform;
+        return true;
     }
 
     bool resize(Size d, Size r, Size c) noexcept {
@@ -2150,6 +2252,196 @@ private:
         rm.size = 0;
         dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
                     rowMetas_[rowMetaCount_ - 1].size;
+    }
+    bool planeResize(Size z, Size newRows) noexcept {
+        if (z >= planeCount_) {
+            return false;
+        }
+        if (!ensureRagged()) {
+            return false;
+        }
+        linear_detail::planeMeta& pm = planes_[z];
+        if (newRows == pm.rowCount) {
+            return true;
+        }
+        if (newRows < pm.rowCount) {
+            const Size dropStart = pm.rowOffset + newRows;
+            const Size dropEnd = pm.rowOffset + pm.rowCount;
+            const Size dropCount = dropEnd - dropStart;
+            for (Size r = dropStart; r < dropEnd; ++r) {
+                linear_detail::destroyElements(
+                    data_, rowMetas_[r].offset,
+                    rowMetas_[r].offset + rowMetas_[r].size);
+            }
+            for (Size r = dropEnd; r < rowMetaCount_; ++r) {
+                rowMetas_[r - dropCount] = rowMetas_[r];
+            }
+            for (Size k = z + 1; k < planeCount_; ++k) {
+                planes_[k].rowOffset -= dropCount;
+            }
+            pm.rowCount = newRows;
+            pm.rowCap = newRows;
+            rowMetaCount_ -= dropCount;
+            dataSize_ = rowMetaCount_ > 0
+                            ? rowMetas_[rowMetaCount_ - 1].offset +
+                                  rowMetas_[rowMetaCount_ - 1].size
+                            : 0;
+            return true;
+        }
+        const Size add = newRows - pm.rowCount;
+        Size newTotalRows = 0;
+        if (linear_detail::addOverflow(rowMetaCount_, add, newTotalRows)) {
+            return false;
+        }
+        const Size insertPos = pm.rowOffset + pm.rowCount;
+        const Size newRowDataOffset =
+            insertPos == 0
+                ? 0
+                : (rowMetas_[insertPos - 1].offset +
+                   rowMetas_[insertPos - 1].cap);
+        linear_detail::rowMeta* newRowMetas =
+            core_detail::AllocStorage<linear_detail::rowMeta>(newTotalRows);
+        if (newRowMetas == nullptr) {
+            return false;
+        }
+        for (Size i = 0; i < insertPos; ++i) {
+            newRowMetas[i] = rowMetas_[i];
+        }
+        for (Size i = 0; i < add; ++i) {
+            newRowMetas[insertPos + i] =
+                linear_detail::rowMeta{newRowDataOffset, 0, 0};
+        }
+        for (Size i = insertPos; i < rowMetaCount_; ++i) {
+            newRowMetas[i + add] = rowMetas_[i];
+        }
+        if (rowMetas_ != nullptr) {
+            core_detail::FreeStorage(rowMetas_);
+        }
+        rowMetas_ = newRowMetas;
+        rowMetaCount_ = newTotalRows;
+        for (Size k = z + 1; k < planeCount_; ++k) {
+            planes_[k].rowOffset += add;
+        }
+        pm.rowCount = newRows;
+        pm.rowCap = newRows;
+        dataSize_ = rowMetaCount_ > 0
+                        ? rowMetas_[rowMetaCount_ - 1].offset +
+                              rowMetas_[rowMetaCount_ - 1].size
+                        : 0;
+        return true;
+    }
+    bool rowReserveData(Size globalRow, Size newRowCap) noexcept {
+        linear_detail::rowMeta& rm = rowMetas_[globalRow];
+        if (newRowCap <= rm.cap) {
+            return true;
+        }
+        const Size delta = newRowCap - rm.cap;
+        Size newEnd = 0;
+        if (linear_detail::addOverflow(
+                rowMetas_[rowMetaCount_ - 1].offset +
+                    rowMetas_[rowMetaCount_ - 1].cap,
+                delta, newEnd)) {
+            return false;
+        }
+        if (newEnd > dataCap_) {
+            const Size newDataCap = linear_detail::nextCap(dataCap_, newEnd);
+            T* newData = core_detail::AllocStorage<T>(newDataCap);
+            if (newData == nullptr) {
+                return false;
+            }
+            for (Size i = 0; i < rowMetaCount_; ++i) {
+                if (rowMetas_[i].size > 0) {
+                    const Size dstOff = i > globalRow
+                                            ? rowMetas_[i].offset + delta
+                                            : rowMetas_[i].offset;
+                    linear_detail::relocateForward(
+                        newData + dstOff, data_ + rowMetas_[i].offset,
+                        rowMetas_[i].size);
+                }
+            }
+            if (data_ != nullptr) {
+                core_detail::FreeStorage(data_);
+            }
+            data_ = newData;
+            dataCap_ = newDataCap;
+        } else {
+            for (Size i = rowMetaCount_; i > globalRow + 1; --i) {
+                const Size idx = i - 1;
+                if (rowMetas_[idx].size > 0) {
+                    linear_detail::relocateBackward(
+                        data_ + rowMetas_[idx].offset + delta,
+                        data_ + rowMetas_[idx].offset, rowMetas_[idx].size);
+                }
+            }
+        }
+        for (Size i = globalRow + 1; i < rowMetaCount_; ++i) {
+            rowMetas_[i].offset += delta;
+        }
+        rm.cap = newRowCap;
+        return true;
+    }
+    bool rowResize(Size z, Size y, Size newSize) noexcept {
+        if (z >= planeCount_ || y >= planeRows(z)) {
+            return false;
+        }
+        if (!ensureRagged()) {
+            return false;
+        }
+        const Size globalRow = planes_[z].rowOffset + y;
+        linear_detail::rowMeta& rm = rowMetas_[globalRow];
+        if (newSize == rm.size) {
+            return true;
+        }
+        if (newSize < rm.size) {
+            linear_detail::destroyElements(data_, rm.offset + newSize,
+                                           rm.offset + rm.size);
+            rm.size = newSize;
+            dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
+                        rowMetas_[rowMetaCount_ - 1].size;
+            return true;
+        }
+        if (!rowReserveData(globalRow, newSize)) {
+            return false;
+        }
+        linear_detail::defaultConstructRange(data_, rm.offset + rm.size,
+                                             rm.offset + newSize);
+        rm.size = newSize;
+        dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
+                    rowMetas_[rowMetaCount_ - 1].size;
+        return true;
+    }
+    bool rowResizeFill(Size z, Size y, Size newSize, const T& fillVal) noexcept {
+        if (z >= planeCount_ || y >= planeRows(z)) {
+            return false;
+        }
+        if (!ensureRagged()) {
+            return false;
+        }
+        const Size globalRow = planes_[z].rowOffset + y;
+        linear_detail::rowMeta& rm = rowMetas_[globalRow];
+        if (newSize == rm.size) {
+            return true;
+        }
+        if (newSize < rm.size) {
+            linear_detail::destroyElements(data_, rm.offset + newSize,
+                                           rm.offset + rm.size);
+            rm.size = newSize;
+            dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
+                        rowMetas_[rowMetaCount_ - 1].size;
+            return true;
+        }
+        T tmp(fillVal);
+        if (!rowReserveData(globalRow, newSize)) {
+            return false;
+        }
+        for (Size i = rm.size; i < newSize; ++i) {
+            (void)ftl::ConstructAt<T>(static_cast<void*>(data_ + rm.offset + i),
+                                       tmp);
+        }
+        rm.size = newSize;
+        dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
+                    rowMetas_[rowMetaCount_ - 1].size;
+        return true;
     }
     bool copyFrom(const vector& other) noexcept {
         release();
