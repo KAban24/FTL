@@ -2201,9 +2201,11 @@ struct ServerConfig {
     bool EnableFrameCodec = false;
     u32 MaxFramePayload = detail::kDefaultMaxPayload;
     void* Context = nullptr;
+    bool AddressInvalid_ = false;
 
     ServerConfig& address(const Address& value) noexcept {
         BindAddress = value;
+        AddressInvalid_ = false;
         return *this;
     }
     ServerConfig& port(u16 value) noexcept {
@@ -2306,6 +2308,9 @@ struct ServerConfig {
         if (ip != nullptr && ParseIpv4(ip, &parsed, listenPort)) {
             BindAddress = parsed;
             Port = listenPort;
+            AddressInvalid_ = false;
+        } else {
+            AddressInvalid_ = true;
         }
         return *this;
     }
@@ -2314,6 +2319,9 @@ struct ServerConfig {
         if (ip != nullptr && ParseIpv6(ip, &parsed, listenPort)) {
             BindAddress = parsed;
             Port = listenPort;
+            AddressInvalid_ = false;
+        } else {
+            AddressInvalid_ = true;
         }
         return *this;
     }
@@ -2328,6 +2336,9 @@ struct ServerConfig {
         return *this;
     }
     [[nodiscard]] bool valid() const noexcept {
+        if (AddressInvalid_) {
+            return false;
+        }
         if (Workers > 256u || Backlog <= 0 ||
             MaxConnectionsPerWorker == 0 ||
             MaxConnectionsPerWorker > (1u << 20) ||
@@ -2520,6 +2531,7 @@ struct BufferBlock {
     usize Length = 0;
     BufferBlock* Next = nullptr;
     u32 Index = 0;
+    bool InUse = false;
 };
 
 class BufferPool {
@@ -2552,6 +2564,7 @@ public:
             Blocks_[i].Data = Memory_ + i * blockSize;
             Blocks_[i].Capacity = blockSize;
             Blocks_[i].Index = static_cast<u32>(i);
+            Blocks_[i].InUse = false;
             FreeStack_[i] = static_cast<u32>(i);
         }
         BlockSize_ = blockSize;
@@ -2596,6 +2609,7 @@ public:
         block->Offset = 0;
         block->Length = 0;
         block->Next = nullptr;
+        block->InUse = true;
         ++Hits_;
         return block;
     }
@@ -2603,9 +2617,10 @@ public:
     void ReleaseBlock(BufferBlock* block) noexcept {
         if (block == nullptr || FreeStack_ == nullptr ||
             static_cast<usize>(block->Index) >= BlockCount_ ||
-            FreeCount_ >= BlockCount_) {
+            FreeCount_ >= BlockCount_ || !block->InUse) {
             return;
         }
+        block->InUse = false;
         block->Offset = 0;
         block->Length = 0;
         block->Next = nullptr;
