@@ -301,10 +301,7 @@ public:
     FTL_CORE_STRING_ALWAYS_INLINE Size find(char value, Size start = 0) const noexcept {
 #if FTL_CORE_STRING_INLINE_WORDS
         if (!IsHeap()) {
-            const Uint64 low = ftl::mem::LoadU64(Storage_.Inline_);
-            const Uint64 high = ftl::mem::LoadU64(Storage_.Inline_ + 8);
-            const Size total = InlineSizeFromWords(low, high);
-            if (start >= total) {
+            if (start >= kInlineCapacity) {
                 return kInvalidIndex;
             }
             const Uint8 target = static_cast<Uint8>(value);
@@ -324,17 +321,28 @@ public:
                 stored, stored, stored, stored, stored, stored, stored, stored,
                 stored, stored, stored, stored, stored, stored, stored, stored,
             };
-            const FtlStringVec16 matches = (bytes == pattern);
+            const FtlStringVec16 zeros = {
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            };
+            Uint32 zeroMask = static_cast<Uint32>(
+                __builtin_ia32_pmovmskb128(bytes == zeros));
             Uint32 mask = static_cast<Uint32>(
-                __builtin_ia32_pmovmskb128(matches));
+                __builtin_ia32_pmovmskb128(bytes == pattern));
+            // Byte 15 is always zero for inline strings, so zeroMask != 0.
             const Uint32 within =
-                (1u << static_cast<unsigned>(total)) - 1u;
+                (zeroMask & (0u - zeroMask)) - 1u;
             mask &= within &
                     ~((1u << static_cast<unsigned>(start)) - 1u);
             return mask == 0
                 ? kInvalidIndex
                 : static_cast<Size>(__builtin_ctz(mask));
 #else
+            const Uint64 low = ftl::mem::LoadU64(Storage_.Inline_);
+            const Uint64 high = ftl::mem::LoadU64(Storage_.Inline_ + 8);
+            const Size total = InlineSizeFromWords(low, high);
+            if (start >= total) {
+                return kInvalidIndex;
+            }
             const Uint64 pattern = static_cast<Uint64>(target) *
                                    static_cast<Uint64>(0x0101010101010101ULL);
             const Uint64 ones = static_cast<Uint64>(0x0101010101010101ULL);
@@ -358,15 +366,8 @@ public:
                     (lowHits & lowMaskAll) | (highHits & ~lowMaskAll);
                 const Uint64 chosen = chosenAll & (0ULL - chosenAll);
                 const Size base = 8u & static_cast<Size>(~lowMaskAll);
-                const Size position =
-                    base +
+                return base +
                     (static_cast<Size>(CountTrailingZeros64(chosen)) >> 3);
-                if (static_cast<Uint8>(Storage_.Inline_[position]) ==
-                    target) {
-                    return position;
-                }
-                lowHits &= ~(chosen & lowMaskAll);
-                highHits &= ~(chosen & ~lowMaskAll);
             }
             return kInvalidIndex;
 #endif
