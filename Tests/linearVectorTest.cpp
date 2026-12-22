@@ -67,16 +67,16 @@ void Test2DUniform() {
     ftl::vector<ftl::vector<int>> grid;
     CHECK(grid.empty());
     CHECK(grid.isUniform());
-    CHECK(grid.layoutMode() == ftl::FlatLayoutMode::Empty);
+    CHECK(grid.layoutMode() == ftl::linearLayoutMode::empty);
 
     CHECK(grid.resize(4, 5));
     CHECK(grid.size() == 4);
     CHECK(grid.uniformCols() == 5);
-    CHECK(grid.flatSize() == 20);
+    CHECK(grid.linearSize() == 20);
     CHECK(grid.isUniform());
-    CHECK(grid.layoutMode() == ftl::FlatLayoutMode::Uniform);
+    CHECK(grid.layoutMode() == ftl::linearLayoutMode::uniform);
 
-    int* base = grid.flatData();
+    int* base = grid.linearData();
     CHECK(base != nullptr);
     for (ftl::Size r = 0; r < 4; ++r) {
         CHECK(grid[r].size() == 5);
@@ -98,7 +98,7 @@ void Test2DUniform() {
     CHECK(grid.push_back(extraRow));
     CHECK(grid.isUniform());
     CHECK(grid.size() == 5);
-    CHECK(grid.flatSize() == 25);
+    CHECK(grid.linearSize() == 25);
     CHECK(grid(4, 4) == 404);
 }
 
@@ -109,7 +109,7 @@ void Test2DRaggedAndCompact() {
 
     CHECK(g[0].push_back(99));
     CHECK(!g.isUniform());
-    CHECK(g.layoutMode() == ftl::FlatLayoutMode::Ragged);
+    CHECK(g.layoutMode() == ftl::linearLayoutMode::ragged);
     CHECK(g[0].size() == 3);
     CHECK(g[0][0] == 7 && g[0][1] == 7 && g[0][2] == 99);
     CHECK(g[1].size() == 2 && g[1][0] == 7 && g[1][1] == 7);
@@ -139,7 +139,7 @@ void Test2DRaggedAndCompact() {
     CHECK(g.compact());
     CHECK(g.isUniform());
     CHECK(g.uniformCols() == 4);
-    CHECK(g.flatSize() == 16);
+    CHECK(g.linearSize() == 16);
     CHECK(g[0].data() + 4 == g[1].data());
     CHECK(g[1].data() + 4 == g[2].data());
     CHECK(g[2].data() + 4 == g[3].data());
@@ -148,7 +148,7 @@ void Test2DRaggedAndCompact() {
 void Test3DUniformAndRagged() {
     ftl::vector<ftl::vector<ftl::vector<int>>> cube(2, 3, 4);
     CHECK(cube.isUniform());
-    CHECK(cube.flatSize() == 24);
+    CHECK(cube.linearSize() == 24);
     int val = 1;
     for (ftl::Size z = 0; z < 2; ++z) {
         for (ftl::Size y = 0; y < 3; ++y) {
@@ -170,10 +170,10 @@ void Test3DUniformAndRagged() {
     CHECK(cube[0][1].pop_back());
     CHECK(cube.compact());
     CHECK(cube.isUniform());
-    CHECK(cube.flatSize() == 24);
+    CHECK(cube.linearSize() == 24);
     CHECK(cube(1, 2, 3) == 24);
 
-    ftl::flatVector<int, 3> aliasCube;
+    ftl::linearVector<int, 3> aliasCube;
     CHECK(aliasCube.resize(2, 2, 2, 5));
     CHECK(aliasCube(1, 1, 1) == 5);
 }
@@ -223,9 +223,9 @@ int main() {
     Test3DUniformAndRagged();
     TestNonTrivialLifetime();
     if (gFailures != 0) {
-        std::fprintf(stderr, "FlatVectorTest FAILED (%d errors)\n", gFailures);
+        std::fprintf(stderr, "linearVectorTest FAILED (%d errors)\n", gFailures);
         return 1;
     }
-    std::printf("FlatVectorTest PASS\n");
+    std::printf("linearVectorTest PASS\n");
     return 0;
 }

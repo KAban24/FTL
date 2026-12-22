@@ -12,21 +12,21 @@
 #include "../memory.hpp"
 #include "container_detail.hpp"
 
-#ifndef FTL_CORE_FLAT_VECTOR_INTERNAL_INCLUDE
-#error "Include core/vector.hpp instead of core/flat_vector.hpp directly"
+#ifndef FTL_CORE_LINEAR_VECTOR_INTERNAL_INCLUDE
+#error "Include core/vector.hpp instead of core/linear_vector.hpp directly"
 #endif
 
 namespace ftl {
 
-enum class FlatLayoutMode : uint8_t {
-    Empty = 0,
-    Uniform = 1,
-    Ragged = 2
+enum class linearLayoutMode : uint8_t {
+    empty = 0,
+    uniform = 1,
+    ragged = 2
 };
 
-namespace flat_detail {
+namespace linear_detail {
 
-inline bool MulOverflow(Size a, Size b, Size& out) noexcept {
+inline bool mulOverflow(Size a, Size b, Size& out) noexcept {
     if (a == 0 || b == 0) {
         out = 0;
         return false;
@@ -38,7 +38,7 @@ inline bool MulOverflow(Size a, Size b, Size& out) noexcept {
     return false;
 }
 
-inline bool AddOverflow(Size a, Size b, Size& out) noexcept {
+inline bool addOverflow(Size a, Size b, Size& out) noexcept {
     if (a > kInvalidIndex - b) {
         return true;
     }
@@ -46,7 +46,7 @@ inline bool AddOverflow(Size a, Size b, Size& out) noexcept {
     return false;
 }
 
-inline Size NextCap(Size current, Size needed) noexcept {
+inline Size nextCap(Size current, Size needed) noexcept {
     if (needed <= current) {
         return current;
     }
@@ -64,7 +64,7 @@ template <typename T>
 inline constexpr bool kImplicit = FTL_VECTOR_IMPLICIT_LIFETIME(T);
 
 template <typename T>
-inline void DestroyElements(T* base, Size start, Size stop) noexcept {
+inline void destroyElements(T* base, Size start, Size stop) noexcept {
     if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
         for (Size i = stop; i > start; --i) {
             base[i - 1].~T();
@@ -77,7 +77,7 @@ inline void DestroyElements(T* base, Size start, Size stop) noexcept {
 }
 
 template <typename T>
-inline void DefaultConstructRange(T* base, Size start, Size stop) noexcept {
+inline void defaultConstructRange(T* base, Size start, Size stop) noexcept {
     if (stop <= start) {
         return;
     }
@@ -93,7 +93,7 @@ inline void DefaultConstructRange(T* base, Size start, Size stop) noexcept {
 }
 
 template <typename T>
-inline void MoveConstructOne(T* slot, T& src) noexcept {
+inline void moveConstructOne(T* slot, T& src) noexcept {
     if constexpr (ftl::IsMoveConstructibleV<T>) {
         (void)ftl::ConstructAt<T>(static_cast<void*>(slot), ftl::Move(src));
     } else {
@@ -102,7 +102,7 @@ inline void MoveConstructOne(T* slot, T& src) noexcept {
 }
 
 template <typename T>
-inline void RelocateForward(T* dst, T* src, Size count) noexcept {
+inline void relocateForward(T* dst, T* src, Size count) noexcept {
     if (count == 0 || dst == src) {
         return;
     }
@@ -113,7 +113,7 @@ inline void RelocateForward(T* dst, T* src, Size count) noexcept {
             count * sizeof(T));
     } else {
         for (Size i = 0; i < count; ++i) {
-            MoveConstructOne(dst + i, src[i]);
+            moveConstructOne(dst + i, src[i]);
             if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
                 src[i].~T();
             }
@@ -122,7 +122,7 @@ inline void RelocateForward(T* dst, T* src, Size count) noexcept {
 }
 
 template <typename T>
-inline void RelocateBackward(T* dst, T* src, Size count) noexcept {
+inline void relocateBackward(T* dst, T* src, Size count) noexcept {
     if (count == 0 || dst == src) {
         return;
     }
@@ -133,7 +133,7 @@ inline void RelocateBackward(T* dst, T* src, Size count) noexcept {
             count * sizeof(T));
     } else {
         for (Size i = count; i > 0; --i) {
-            MoveConstructOne(dst + i - 1, src[i - 1]);
+            moveConstructOne(dst + i - 1, src[i - 1]);
             if constexpr (!ftl::IsTriviallyDestructibleV<T>) {
                 src[i - 1].~T();
             }
@@ -142,7 +142,7 @@ inline void RelocateBackward(T* dst, T* src, Size count) noexcept {
 }
 
 template <typename T>
-inline void CopyElements(T* dst, const T* src, Size count) noexcept {
+inline void copyElements(T* dst, const T* src, Size count) noexcept {
     if (count == 0) {
         return;
     }
@@ -155,54 +155,54 @@ inline void CopyElements(T* dst, const T* src, Size count) noexcept {
     }
 }
 
-struct RowMeta {
+struct rowMeta {
     Size offset = 0;
     Size size = 0;
     Size cap = 0;
 };
 
-struct PlaneMeta {
+struct planeMeta {
     Size rowOffset = 0;
     Size rowCount = 0;
     Size rowCap = 0;
 };
 
-} // namespace flat_detail
+} // namespace linear_detail
 
 template <typename T>
-struct IsVectorSpecialization {
+struct isVectorSpecialization {
     static constexpr bool value = false;
 };
 
 template <typename T>
-struct IsVectorSpecialization<vector<T>> {
+struct isVectorSpecialization<vector<T>> {
     static constexpr bool value = true;
 };
 
 // 2D flattened specialization: ftl::vector<ftl::vector<T>>.
-// Single contiguous 1D T* data_ buffer; zero RowMeta allocation when Uniform.
+// Single contiguous 1D T* data_ buffer; zero rowMeta allocation when Uniform.
 template <typename T>
-    requires (!IsVectorSpecialization<T>::value)
+    requires (!isVectorSpecialization<T>::value)
 class vector<vector<T>> {
 public:
     static_assert(!ftl::IsReference<T>::value && !ftl::IsVoid<T>::value,
                   "nested vector value type must be an object type");
 
-    using InnerType = vector<T>;
-    using ElementType = T;
-    using ValueType = InnerType;
-    using SizeType = Size;
+    using innerType = vector<T>;
+    using elementType = T;
+    using valueType = innerType;
+    using sizeType = Size;
 
-    class ConstRowProxy {
+    class constRowProxy {
     public:
-        ConstRowProxy() noexcept = default;
-        ConstRowProxy(const vector* owner, Size row) noexcept
+        constRowProxy() noexcept = default;
+        constRowProxy(const vector* owner, Size row) noexcept
             : owner_(owner), row_(row) {}
 
-        Size size() const noexcept { return owner_->RowSizeImpl(row_); }
-        Size capacity() const noexcept { return owner_->RowCapImpl(row_); }
+        Size size() const noexcept { return owner_->rowSizeImpl(row_); }
+        Size capacity() const noexcept { return owner_->rowCapImpl(row_); }
         bool empty() const noexcept { return size() == 0; }
-        const T* data() const noexcept { return owner_->RowDataImpl(row_); }
+        const T* data() const noexcept { return owner_->rowDataImpl(row_); }
         const T* begin() const noexcept { return data(); }
         const T* end() const noexcept { return data() + size(); }
         const T& operator[](Size col) const noexcept { return data()[col]; }
@@ -234,8 +234,8 @@ public:
 
         operator vector<T>() const noexcept { return toVector(); }
 
-        friend bool operator==(const ConstRowProxy& a,
-                               const ConstRowProxy& b) noexcept {
+        friend bool operator==(const constRowProxy& a,
+                               const constRowProxy& b) noexcept {
             const Size sa = a.size();
             if (sa != b.size()) {
                 return false;
@@ -249,11 +249,11 @@ public:
             }
             return true;
         }
-        friend bool operator!=(const ConstRowProxy& a,
-                               const ConstRowProxy& b) noexcept {
+        friend bool operator!=(const constRowProxy& a,
+                               const constRowProxy& b) noexcept {
             return !(a == b);
         }
-        friend bool operator==(const ConstRowProxy& a,
+        friend bool operator==(const constRowProxy& a,
                                const vector<T>& b) noexcept {
             const Size sa = a.size();
             if (sa != b.size()) {
@@ -268,15 +268,15 @@ public:
             return true;
         }
         friend bool operator==(const vector<T>& a,
-                               const ConstRowProxy& b) noexcept {
+                               const constRowProxy& b) noexcept {
             return b == a;
         }
-        friend bool operator!=(const ConstRowProxy& a,
+        friend bool operator!=(const constRowProxy& a,
                                const vector<T>& b) noexcept {
             return !(a == b);
         }
         friend bool operator!=(const vector<T>& a,
-                               const ConstRowProxy& b) noexcept {
+                               const constRowProxy& b) noexcept {
             return !(a == b);
         }
 
@@ -286,17 +286,17 @@ public:
         Size row_ = 0;
     };
 
-    class RowProxy {
+    class rowProxy {
     public:
-        RowProxy() noexcept = default;
-        RowProxy(vector* owner, Size row) noexcept
+        rowProxy() noexcept = default;
+        rowProxy(vector* owner, Size row) noexcept
             : owner_(owner), row_(row) {}
 
-        Size size() const noexcept { return owner_->RowSizeImpl(row_); }
-        Size capacity() const noexcept { return owner_->RowCapImpl(row_); }
+        Size size() const noexcept { return owner_->rowSizeImpl(row_); }
+        Size capacity() const noexcept { return owner_->rowCapImpl(row_); }
         bool empty() const noexcept { return size() == 0; }
-        T* data() noexcept { return owner_->RowDataMutableImpl(row_); }
-        const T* data() const noexcept { return owner_->RowDataImpl(row_); }
+        T* data() noexcept { return owner_->rowDataMutableImpl(row_); }
+        const T* data() const noexcept { return owner_->rowDataImpl(row_); }
         T* begin() noexcept { return data(); }
         const T* begin() const noexcept { return data(); }
         T* end() noexcept { return data() + size(); }
@@ -317,88 +317,88 @@ public:
         const T& back() const noexcept { return data()[size() - 1]; }
 
         bool push_back(const T& value) noexcept {
-            return owner_->RowPushBack(row_, value);
+            return owner_->rowPushBack(row_, value);
         }
         bool push_back(T&& value) noexcept {
-            return owner_->RowPushBackMove(row_, ftl::Move(value));
+            return owner_->rowPushBackMove(row_, ftl::Move(value));
         }
         template <typename... Args>
         bool emplace_back(Args&&... args) noexcept {
             T tmp(ftl::Forward<Args>(args)...);
-            return owner_->RowPushBackMove(row_, ftl::Move(tmp));
+            return owner_->rowPushBackMove(row_, ftl::Move(tmp));
         }
-        bool pop_back() noexcept { return owner_->RowPopBack(row_); }
-        void clear() noexcept { owner_->RowClear(row_); }
+        bool pop_back() noexcept { return owner_->rowPopBack(row_); }
+        void clear() noexcept { owner_->rowClear(row_); }
         bool reserve(Size newCap) noexcept {
-            return owner_->RowReserve(row_, newCap);
+            return owner_->rowReserve(row_, newCap);
         }
         bool resize(Size newSize) noexcept {
-            return owner_->RowResize(row_, newSize);
+            return owner_->rowResize(row_, newSize);
         }
         bool resize(Size newSize, const T& fillVal) noexcept {
-            return owner_->RowResizeFill(row_, newSize, fillVal);
+            return owner_->rowResizeFill(row_, newSize, fillVal);
         }
 
-        RowProxy& operator=(const vector<T>& src) noexcept {
-            (void)owner_->RowAssign(row_, src.data(), src.size());
+        rowProxy& operator=(const vector<T>& src) noexcept {
+            (void)owner_->rowAssign(row_, src.data(), src.size());
             return *this;
         }
-        RowProxy& operator=(const RowProxy& src) noexcept {
+        rowProxy& operator=(const rowProxy& src) noexcept {
             if (owner_ == src.owner_ && row_ == src.row_) {
                 return *this;
             }
-            (void)owner_->RowAssignFromRow(row_, src.owner_, src.row_);
+            (void)owner_->rowAssignFromRow(row_, src.owner_, src.row_);
             return *this;
         }
-        RowProxy& operator=(const ConstRowProxy& src) noexcept {
-            (void)owner_->RowAssignFromRow(row_, src.owner_, src.row_);
+        rowProxy& operator=(const constRowProxy& src) noexcept {
+            (void)owner_->rowAssignFromRow(row_, src.owner_, src.row_);
             return *this;
         }
 
-        operator ConstRowProxy() const noexcept {
-            return ConstRowProxy(owner_, row_);
+        operator constRowProxy() const noexcept {
+            return constRowProxy(owner_, row_);
         }
         vector<T> toVector() const noexcept {
-            return ConstRowProxy(owner_, row_).toVector();
+            return constRowProxy(owner_, row_).toVector();
         }
         operator vector<T>() const noexcept { return toVector(); }
 
-        friend bool operator==(const RowProxy& a, const RowProxy& b) noexcept {
-            return ConstRowProxy(a) == ConstRowProxy(b);
+        friend bool operator==(const rowProxy& a, const rowProxy& b) noexcept {
+            return constRowProxy(a) == constRowProxy(b);
         }
-        friend bool operator!=(const RowProxy& a, const RowProxy& b) noexcept {
+        friend bool operator!=(const rowProxy& a, const rowProxy& b) noexcept {
             return !(a == b);
         }
-        friend bool operator==(const RowProxy& a,
-                               const ConstRowProxy& b) noexcept {
-            return ConstRowProxy(a) == b;
+        friend bool operator==(const rowProxy& a,
+                               const constRowProxy& b) noexcept {
+            return constRowProxy(a) == b;
         }
-        friend bool operator!=(const RowProxy& a,
-                               const ConstRowProxy& b) noexcept {
+        friend bool operator!=(const rowProxy& a,
+                               const constRowProxy& b) noexcept {
             return !(a == b);
         }
-        friend bool operator==(const ConstRowProxy& a,
-                               const RowProxy& b) noexcept {
-            return a == ConstRowProxy(b);
+        friend bool operator==(const constRowProxy& a,
+                               const rowProxy& b) noexcept {
+            return a == constRowProxy(b);
         }
-        friend bool operator!=(const ConstRowProxy& a,
-                               const RowProxy& b) noexcept {
+        friend bool operator!=(const constRowProxy& a,
+                               const rowProxy& b) noexcept {
             return !(a == b);
         }
-        friend bool operator==(const RowProxy& a,
+        friend bool operator==(const rowProxy& a,
                                const vector<T>& b) noexcept {
-            return ConstRowProxy(a) == b;
+            return constRowProxy(a) == b;
         }
         friend bool operator==(const vector<T>& a,
-                               const RowProxy& b) noexcept {
-            return ConstRowProxy(b) == a;
+                               const rowProxy& b) noexcept {
+            return constRowProxy(b) == a;
         }
-        friend bool operator!=(const RowProxy& a,
+        friend bool operator!=(const rowProxy& a,
                                const vector<T>& b) noexcept {
             return !(a == b);
         }
         friend bool operator!=(const vector<T>& a,
-                               const RowProxy& b) noexcept {
+                               const rowProxy& b) noexcept {
             return !(a == b);
         }
 
@@ -408,20 +408,20 @@ public:
         Size row_ = 0;
     };
 
-    class Iterator {
+    class iterator {
     public:
-        Iterator() noexcept = default;
-        Iterator(vector* owner, Size row) noexcept
+        iterator() noexcept = default;
+        iterator(vector* owner, Size row) noexcept
             : owner_(owner), row_(row) {}
-        RowProxy operator*() const noexcept { return RowProxy(owner_, row_); }
-        Iterator& operator++() noexcept {
+        rowProxy operator*() const noexcept { return rowProxy(owner_, row_); }
+        iterator& operator++() noexcept {
             ++row_;
             return *this;
         }
-        bool operator==(const Iterator& other) const noexcept {
+        bool operator==(const iterator& other) const noexcept {
             return owner_ == other.owner_ && row_ == other.row_;
         }
-        bool operator!=(const Iterator& other) const noexcept {
+        bool operator!=(const iterator& other) const noexcept {
             return !(*this == other);
         }
 
@@ -430,22 +430,22 @@ public:
         Size row_ = 0;
     };
 
-    class ConstIterator {
+    class constIterator {
     public:
-        ConstIterator() noexcept = default;
-        ConstIterator(const vector* owner, Size row) noexcept
+        constIterator() noexcept = default;
+        constIterator(const vector* owner, Size row) noexcept
             : owner_(owner), row_(row) {}
-        ConstRowProxy operator*() const noexcept {
-            return ConstRowProxy(owner_, row_);
+        constRowProxy operator*() const noexcept {
+            return constRowProxy(owner_, row_);
         }
-        ConstIterator& operator++() noexcept {
+        constIterator& operator++() noexcept {
             ++row_;
             return *this;
         }
-        bool operator==(const ConstIterator& other) const noexcept {
+        bool operator==(const constIterator& other) const noexcept {
             return owner_ == other.owner_ && row_ == other.row_;
         }
-        bool operator!=(const ConstIterator& other) const noexcept {
+        bool operator!=(const constIterator& other) const noexcept {
             return !(*this == other);
         }
 
@@ -469,8 +469,8 @@ public:
     }
 
     vector(const vector& other) noexcept {
-        other.DebugTouch("copy");
-        (void)CopyFrom(other);
+        other.debugTouch("copy");
+        (void)copyFrom(other);
     }
 
     vector(vector&& other) noexcept
@@ -482,23 +482,23 @@ public:
           rowCap_(other.rowCap_),
           uniformCols_(other.uniformCols_),
           mode_(other.mode_) {
-        other.ResetEmptyFields();
+        other.resetEmptyFields();
         FTL_CORE_DEBUG_TAKE(other);
     }
 
     ~vector() noexcept {
-        DebugTouch("destroy");
-        Release();
+        debugTouch("destroy");
+        release();
     }
 
     vector& operator=(const vector& other) noexcept {
-        DebugTouch("copy assign");
+        debugTouch("copy assign");
         if (this == &other) {
             return *this;
         }
-        other.DebugTouch("copy assign");
+        other.debugTouch("copy assign");
         vector copy;
-        if (!copy.CopyFrom(other)) {
+        if (!copy.copyFrom(other)) {
             return *this;
         }
         swap(copy);
@@ -508,11 +508,11 @@ public:
     }
 
     vector& operator=(vector&& other) noexcept {
-        DebugTouch("move assign");
+        debugTouch("move assign");
         if (this == &other) {
             return *this;
         }
-        Release();
+        release();
         data_ = other.data_;
         dataSize_ = other.dataSize_;
         dataCap_ = other.dataCap_;
@@ -521,90 +521,90 @@ public:
         rowCap_ = other.rowCap_;
         uniformCols_ = other.uniformCols_;
         mode_ = other.mode_;
-        other.ResetEmptyFields();
+        other.resetEmptyFields();
         FTL_CORE_DEBUG_TAKE(other);
         FTL_CORE_DEBUG_CLAIM();
         return *this;
     }
 
 #ifndef NDEBUG
-    void DebugDetachOwner() noexcept { FTL_CORE_DEBUG_FORGET(); }
+    void debugDetachOwner() noexcept { FTL_CORE_DEBUG_FORGET(); }
 #endif
 
     Size size() const noexcept {
-        DebugTouch("size");
+        debugTouch("size");
         return rowCount_;
     }
     Size rowCount() const noexcept { return rowCount_; }
     Size capacity() const noexcept { return rowCap_; }
     bool empty() const noexcept { return rowCount_ == 0; }
-    Size flatSize() const noexcept { return dataSize_; }
-    Size flatCapacity() const noexcept { return dataCap_; }
-    T* flatData() noexcept { return data_; }
-    const T* flatData() const noexcept { return data_; }
+    Size linearSize() const noexcept { return dataSize_; }
+    Size linearCapacity() const noexcept { return dataCap_; }
+    T* linearData() noexcept { return data_; }
+    const T* linearData() const noexcept { return data_; }
     bool isUniform() const noexcept {
-        return mode_ == FlatLayoutMode::Uniform ||
-               mode_ == FlatLayoutMode::Empty;
+        return mode_ == linearLayoutMode::uniform ||
+               mode_ == linearLayoutMode::empty;
     }
     Size uniformCols() const noexcept {
-        return mode_ == FlatLayoutMode::Uniform ? uniformCols_ : 0;
+        return mode_ == linearLayoutMode::uniform ? uniformCols_ : 0;
     }
-    FlatLayoutMode layoutMode() const noexcept { return mode_; }
+    linearLayoutMode layoutMode() const noexcept { return mode_; }
 
-    RowProxy operator[](Size row) noexcept {
-        DebugTouch("operator[]");
-        return RowProxy(this, row);
+    rowProxy operator[](Size row) noexcept {
+        debugTouch("operator[]");
+        return rowProxy(this, row);
     }
-    ConstRowProxy operator[](Size row) const noexcept {
-        DebugTouch("operator[]");
-        return ConstRowProxy(this, row);
+    constRowProxy operator[](Size row) const noexcept {
+        debugTouch("operator[]");
+        return constRowProxy(this, row);
     }
-    RowProxy front() noexcept { return RowProxy(this, 0); }
-    ConstRowProxy front() const noexcept { return ConstRowProxy(this, 0); }
-    RowProxy back() noexcept { return RowProxy(this, rowCount_ - 1); }
-    ConstRowProxy back() const noexcept {
-        return ConstRowProxy(this, rowCount_ - 1);
+    rowProxy front() noexcept { return rowProxy(this, 0); }
+    constRowProxy front() const noexcept { return constRowProxy(this, 0); }
+    rowProxy back() noexcept { return rowProxy(this, rowCount_ - 1); }
+    constRowProxy back() const noexcept {
+        return constRowProxy(this, rowCount_ - 1);
     }
-    Iterator begin() noexcept { return Iterator(this, 0); }
-    Iterator end() noexcept { return Iterator(this, rowCount_); }
-    ConstIterator begin() const noexcept { return ConstIterator(this, 0); }
-    ConstIterator end() const noexcept { return ConstIterator(this, rowCount_); }
+    iterator begin() noexcept { return iterator(this, 0); }
+    iterator end() noexcept { return iterator(this, rowCount_); }
+    constIterator begin() const noexcept { return constIterator(this, 0); }
+    constIterator end() const noexcept { return constIterator(this, rowCount_); }
 
     T& operator()(Size row, Size col) noexcept {
-        DebugTouch("operator()");
-        return RowDataMutableImpl(row)[col];
+        debugTouch("operator()");
+        return rowDataMutableImpl(row)[col];
     }
     const T& operator()(Size row, Size col) const noexcept {
-        DebugTouch("operator()");
-        return RowDataImpl(row)[col];
+        debugTouch("operator()");
+        return rowDataImpl(row)[col];
     }
 
     T* at(Size row, Size col) noexcept {
-        DebugTouch("at");
+        debugTouch("at");
         if (row >= rowCount_) {
             return nullptr;
         }
-        const Size cols = RowSizeImpl(row);
+        const Size cols = rowSizeImpl(row);
         if (col >= cols) {
             return nullptr;
         }
-        return RowDataMutableImpl(row) + col;
+        return rowDataMutableImpl(row) + col;
     }
     const T* at(Size row, Size col) const noexcept {
-        DebugTouch("at");
+        debugTouch("at");
         if (row >= rowCount_) {
             return nullptr;
         }
-        const Size cols = RowSizeImpl(row);
+        const Size cols = rowSizeImpl(row);
         if (col >= cols) {
             return nullptr;
         }
-        return RowDataImpl(row) + col;
+        return rowDataImpl(row) + col;
     }
 
     void clear() noexcept {
-        DebugTouch("clear");
-        DestroyAllElements();
+        debugTouch("clear");
+        destroyAllElements();
         dataSize_ = 0;
         rowCount_ = 0;
         uniformCols_ = 0;
@@ -613,28 +613,28 @@ public:
             rows_ = nullptr;
             rowCap_ = 0;
         }
-        mode_ = FlatLayoutMode::Empty;
+        mode_ = linearLayoutMode::empty;
     }
 
-    bool reserveFlat(Size newCap) noexcept {
-        DebugTouch("reserveFlat");
+    bool reserveLinear(Size newCap) noexcept {
+        debugTouch("reserveLinear");
         if (newCap <= dataCap_) {
             return true;
         }
-        return ReallocData(newCap);
+        return reallocData(newCap);
     }
 
     bool reserve(Size newRowCap) noexcept {
-        DebugTouch("reserve");
-        if (mode_ == FlatLayoutMode::Ragged) {
-            return EnsureRowMetaCap(newRowCap);
+        debugTouch("reserve");
+        if (mode_ == linearLayoutMode::ragged) {
+            return ensureRowMetaCap(newRowCap);
         }
         if (uniformCols_ != 0) {
             Size total = 0;
-            if (flat_detail::MulOverflow(newRowCap, uniformCols_, total)) {
+            if (linear_detail::mulOverflow(newRowCap, uniformCols_, total)) {
                 return false;
             }
-            return reserveFlat(total);
+            return reserveLinear(total);
         }
         if (newRowCap > rowCap_) {
             rowCap_ = newRowCap;
@@ -643,7 +643,7 @@ public:
     }
 
     bool resize(Size newRows) noexcept {
-        DebugTouch("resize");
+        debugTouch("resize");
         if (newRows == rowCount_) {
             return true;
         }
@@ -651,10 +651,10 @@ public:
             clear();
             return true;
         }
-        if (mode_ == FlatLayoutMode::Ragged) {
+        if (mode_ == linearLayoutMode::ragged) {
             if (newRows < rowCount_) {
                 for (Size r = newRows; r < rowCount_; ++r) {
-                    flat_detail::DestroyElements(
+                    linear_detail::destroyElements(
                         data_, rows_[r].offset,
                         rows_[r].offset + rows_[r].size);
                 }
@@ -662,39 +662,39 @@ public:
                 if (rowCount_ == 0) {
                     clear();
                 } else {
-                    const flat_detail::RowMeta& last = rows_[rowCount_ - 1];
+                    const linear_detail::rowMeta& last = rows_[rowCount_ - 1];
                     dataSize_ = last.offset + last.size;
                 }
                 return true;
             }
-            if (!EnsureRowMetaCap(newRows)) {
+            if (!ensureRowMetaCap(newRows)) {
                 return false;
             }
             for (Size r = rowCount_; r < newRows; ++r) {
-                rows_[r] = flat_detail::RowMeta{dataSize_, 0, 0};
+                rows_[r] = linear_detail::rowMeta{dataSize_, 0, 0};
             }
             rowCount_ = newRows;
             return true;
         }
         if (newRows < rowCount_) {
             Size newDataSize = 0;
-            if (flat_detail::MulOverflow(newRows, uniformCols_, newDataSize)) {
+            if (linear_detail::mulOverflow(newRows, uniformCols_, newDataSize)) {
                 return false;
             }
-            flat_detail::DestroyElements(data_, newDataSize, dataSize_);
+            linear_detail::destroyElements(data_, newDataSize, dataSize_);
             dataSize_ = newDataSize;
             rowCount_ = newRows;
             return true;
         }
         if (uniformCols_ != 0) {
             Size newDataSize = 0;
-            if (flat_detail::MulOverflow(newRows, uniformCols_, newDataSize)) {
+            if (linear_detail::mulOverflow(newRows, uniformCols_, newDataSize)) {
                 return false;
             }
-            if (!reserveFlat(newDataSize)) {
+            if (!reserveLinear(newDataSize)) {
                 return false;
             }
-            flat_detail::DefaultConstructRange(data_, dataSize_, newDataSize);
+            linear_detail::defaultConstructRange(data_, dataSize_, newDataSize);
             dataSize_ = newDataSize;
             rowCount_ = newRows;
             return true;
@@ -703,14 +703,14 @@ public:
         if (rowCount_ > rowCap_) {
             rowCap_ = rowCount_;
         }
-        mode_ = FlatLayoutMode::Uniform;
+        mode_ = linearLayoutMode::uniform;
         return true;
     }
 
     bool resize(Size newRows, Size newCols) noexcept {
-        DebugTouch("resize");
+        debugTouch("resize");
         Size total = 0;
-        if (flat_detail::MulOverflow(newRows, newCols, total)) {
+        if (linear_detail::mulOverflow(newRows, newCols, total)) {
             return false;
         }
         T* newData = nullptr;
@@ -719,9 +719,9 @@ public:
             if (newData == nullptr) {
                 return false;
             }
-            flat_detail::DefaultConstructRange(newData, 0, total);
+            linear_detail::defaultConstructRange(newData, 0, total);
         }
-        DestroyAllElements();
+        destroyAllElements();
         if (data_ != nullptr) {
             core_detail::FreeStorage(data_);
         }
@@ -735,14 +735,14 @@ public:
         rowCount_ = newRows;
         rowCap_ = newRows;
         uniformCols_ = newCols;
-        mode_ = newRows == 0 ? FlatLayoutMode::Empty : FlatLayoutMode::Uniform;
+        mode_ = newRows == 0 ? linearLayoutMode::empty : linearLayoutMode::uniform;
         return true;
     }
 
     bool resize(Size newRows, Size newCols, const T& fillVal) noexcept {
-        DebugTouch("resize");
+        debugTouch("resize");
         Size total = 0;
-        if (flat_detail::MulOverflow(newRows, newCols, total)) {
+        if (linear_detail::mulOverflow(newRows, newCols, total)) {
             return false;
         }
         T temporary(fillVal);
@@ -757,7 +757,7 @@ public:
                     static_cast<void*>(newData + i), temporary);
             }
         }
-        DestroyAllElements();
+        destroyAllElements();
         if (data_ != nullptr) {
             core_detail::FreeStorage(data_);
         }
@@ -771,35 +771,35 @@ public:
         rowCount_ = newRows;
         rowCap_ = newRows;
         uniformCols_ = newCols;
-        mode_ = newRows == 0 ? FlatLayoutMode::Empty : FlatLayoutMode::Uniform;
+        mode_ = newRows == 0 ? linearLayoutMode::empty : linearLayoutMode::uniform;
         return true;
     }
 
     bool push_back() noexcept {
-        DebugTouch("push_back");
-        if (mode_ == FlatLayoutMode::Empty) {
+        debugTouch("push_back");
+        if (mode_ == linearLayoutMode::empty) {
             rowCount_ = 1;
             if (rowCount_ > rowCap_) {
                 rowCap_ = rowCount_;
             }
             uniformCols_ = 0;
-            mode_ = FlatLayoutMode::Uniform;
+            mode_ = linearLayoutMode::uniform;
             return true;
         }
-        if (mode_ == FlatLayoutMode::Uniform && uniformCols_ == 0) {
+        if (mode_ == linearLayoutMode::uniform && uniformCols_ == 0) {
             ++rowCount_;
             if (rowCount_ > rowCap_) {
                 rowCap_ = rowCount_;
             }
             return true;
         }
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
-        if (!EnsureRowMetaCap(rowCount_ + 1)) {
+        if (!ensureRowMetaCap(rowCount_ + 1)) {
             return false;
         }
-        rows_[rowCount_] = flat_detail::RowMeta{dataSize_, 0, 0};
+        rows_[rowCount_] = linear_detail::rowMeta{dataSize_, 0, 0};
         ++rowCount_;
         return true;
     }
@@ -807,44 +807,44 @@ public:
     bool emplace_back() noexcept { return push_back(); }
 
     bool push_back(const vector<T>& row) noexcept {
-        DebugTouch("push_back");
-        return PushBackSlice(row.data(), row.size(), false, 0);
+        debugTouch("push_back");
+        return pushBackSlice(row.data(), row.size(), false, 0);
     }
 
-    bool push_back(const ConstRowProxy& row) noexcept {
-        DebugTouch("push_back");
+    bool push_back(const constRowProxy& row) noexcept {
+        debugTouch("push_back");
         const bool aliased = (row.owner_ == this);
-        return PushBackSlice(row.data(), row.size(), aliased, row.row_);
+        return pushBackSlice(row.data(), row.size(), aliased, row.row_);
     }
 
-    bool push_back(const RowProxy& row) noexcept {
-        return push_back(ConstRowProxy(row));
+    bool push_back(const rowProxy& row) noexcept {
+        return push_back(constRowProxy(row));
     }
 
     bool pop_back() noexcept {
-        DebugTouch("pop_back");
+        debugTouch("pop_back");
         if (rowCount_ == 0) {
             return false;
         }
-        if (mode_ == FlatLayoutMode::Uniform) {
+        if (mode_ == linearLayoutMode::uniform) {
             const Size newSize = dataSize_ - uniformCols_;
-            flat_detail::DestroyElements(data_, newSize, dataSize_);
+            linear_detail::destroyElements(data_, newSize, dataSize_);
             dataSize_ = newSize;
             --rowCount_;
             if (rowCount_ == 0) {
                 uniformCols_ = 0;
-                mode_ = FlatLayoutMode::Empty;
+                mode_ = linearLayoutMode::empty;
             }
             return true;
         }
         const Size lastIdx = rowCount_ - 1;
-        flat_detail::DestroyElements(
+        linear_detail::destroyElements(
             data_, rows_[lastIdx].offset,
             rows_[lastIdx].offset + rows_[lastIdx].size);
         --rowCount_;
         if (rowCount_ == 0) {
             dataSize_ = 0;
-            mode_ = FlatLayoutMode::Empty;
+            mode_ = linearLayoutMode::empty;
             core_detail::FreeStorage(rows_);
             rows_ = nullptr;
             rowCap_ = 0;
@@ -858,7 +858,7 @@ public:
     // Packs all rows contiguously with zero slack and demotes to Uniform if
     // every row has the same length.
     bool compact() noexcept {
-        DebugTouch("compact");
+        debugTouch("compact");
         if (rowCount_ == 0) {
             if (data_ != nullptr) {
                 core_detail::FreeStorage(data_);
@@ -872,14 +872,14 @@ public:
             dataCap_ = 0;
             rowCap_ = 0;
             uniformCols_ = 0;
-            mode_ = FlatLayoutMode::Empty;
+            mode_ = linearLayoutMode::empty;
             return true;
         }
-        if (mode_ == FlatLayoutMode::Uniform) {
+        if (mode_ == linearLayoutMode::uniform) {
             if (dataCap_ == dataSize_) {
                 return true;
             }
-            return ReallocData(dataSize_);
+            return reallocData(dataSize_);
         }
         Size totalElems = 0;
         const Size firstLen = rows_[0].size;
@@ -888,7 +888,7 @@ public:
             if (rows_[r].size != firstLen) {
                 allEqual = false;
             }
-            if (flat_detail::AddOverflow(totalElems, rows_[r].size,
+            if (linear_detail::addOverflow(totalElems, rows_[r].size,
                                          totalElems)) {
                 return false;
             }
@@ -904,7 +904,7 @@ public:
         for (Size r = 0; r < rowCount_; ++r) {
             const Size sz = rows_[r].size;
             if (sz > 0) {
-                flat_detail::RelocateForward(newData + writePos,
+                linear_detail::relocateForward(newData + writePos,
                                              data_ + rows_[r].offset, sz);
             }
             rows_[r].offset = writePos;
@@ -922,7 +922,7 @@ public:
             rows_ = nullptr;
             rowCap_ = rowCount_;
             uniformCols_ = firstLen;
-            mode_ = FlatLayoutMode::Uniform;
+            mode_ = linearLayoutMode::uniform;
         }
         return true;
     }
@@ -930,8 +930,8 @@ public:
     bool shrink_to_fit() noexcept { return compact(); }
 
     void swap(vector& other) noexcept {
-        DebugTouch("swap");
-        other.DebugTouch("swap");
+        debugTouch("swap");
+        other.debugTouch("swap");
         ftl::Swap(data_, other.data_);
         ftl::Swap(dataSize_, other.dataSize_);
         ftl::Swap(dataCap_, other.dataCap_);
@@ -944,11 +944,11 @@ public:
     }
 
 private:
-    void DebugTouch(const char* op) const noexcept {
+    void debugTouch(const char* op) const noexcept {
         FTL_CORE_DEBUG_TOUCH(Vector, op);
     }
 
-    void ResetEmptyFields() noexcept {
+    void resetEmptyFields() noexcept {
         data_ = nullptr;
         dataSize_ = 0;
         dataCap_ = 0;
@@ -956,77 +956,77 @@ private:
         rowCount_ = 0;
         rowCap_ = 0;
         uniformCols_ = 0;
-        mode_ = FlatLayoutMode::Empty;
+        mode_ = linearLayoutMode::empty;
     }
 
-    Size RowSizeImpl(Size row) const noexcept {
-        return mode_ == FlatLayoutMode::Ragged ? rows_[row].size : uniformCols_;
+    Size rowSizeImpl(Size row) const noexcept {
+        return mode_ == linearLayoutMode::ragged ? rows_[row].size : uniformCols_;
     }
 
-    Size RowCapImpl(Size row) const noexcept {
-        return mode_ == FlatLayoutMode::Ragged ? rows_[row].cap : uniformCols_;
+    Size rowCapImpl(Size row) const noexcept {
+        return mode_ == linearLayoutMode::ragged ? rows_[row].cap : uniformCols_;
     }
 
-    const T* RowDataImpl(Size row) const noexcept {
-        if (mode_ == FlatLayoutMode::Ragged) {
+    const T* rowDataImpl(Size row) const noexcept {
+        if (mode_ == linearLayoutMode::ragged) {
             return data_ + rows_[row].offset;
         }
         return data_ + row * uniformCols_;
     }
 
-    T* RowDataMutableImpl(Size row) noexcept {
-        if (mode_ == FlatLayoutMode::Ragged) {
+    T* rowDataMutableImpl(Size row) noexcept {
+        if (mode_ == linearLayoutMode::ragged) {
             return data_ + rows_[row].offset;
         }
         return data_ + row * uniformCols_;
     }
 
-    Size LogicalFlatEnd() const noexcept {
-        if (mode_ == FlatLayoutMode::Ragged && rowCount_ > 0) {
-            const flat_detail::RowMeta& last = rows_[rowCount_ - 1];
+    Size logicalLinearEnd() const noexcept {
+        if (mode_ == linearLayoutMode::ragged && rowCount_ > 0) {
+            const linear_detail::rowMeta& last = rows_[rowCount_ - 1];
             return last.offset + last.cap;
         }
         return dataSize_;
     }
 
-    void DestroyAllElements() noexcept {
+    void destroyAllElements() noexcept {
         if (data_ == nullptr || rowCount_ == 0) {
             return;
         }
-        if (mode_ == FlatLayoutMode::Ragged) {
+        if (mode_ == linearLayoutMode::ragged) {
             for (Size r = 0; r < rowCount_; ++r) {
-                flat_detail::DestroyElements(
+                linear_detail::destroyElements(
                     data_, rows_[r].offset, rows_[r].offset + rows_[r].size);
             }
         } else {
-            flat_detail::DestroyElements(data_, 0, dataSize_);
+            linear_detail::destroyElements(data_, 0, dataSize_);
         }
     }
 
-    void Release() noexcept {
-        DestroyAllElements();
+    void release() noexcept {
+        destroyAllElements();
         if (data_ != nullptr) {
             core_detail::FreeStorage(data_);
         }
         if (rows_ != nullptr) {
             core_detail::FreeStorage(rows_);
         }
-        ResetEmptyFields();
+        resetEmptyFields();
     }
 
-    bool EnsureRowMetaCap(Size needed) noexcept {
+    bool ensureRowMetaCap(Size needed) noexcept {
         if (needed <= rowCap_ && rows_ != nullptr) {
             return true;
         }
-        const Size newCap = flat_detail::NextCap(rows_ ? rowCap_ : 0, needed);
-        flat_detail::RowMeta* newRows =
-            core_detail::AllocStorage<flat_detail::RowMeta>(newCap);
+        const Size newCap = linear_detail::nextCap(rows_ ? rowCap_ : 0, needed);
+        linear_detail::rowMeta* newRows =
+            core_detail::AllocStorage<linear_detail::rowMeta>(newCap);
         if (newRows == nullptr) {
             return false;
         }
         if (rows_ != nullptr) {
             ftl::mem::Copy(newRows, rows_,
-                           rowCount_ * sizeof(flat_detail::RowMeta));
+                           rowCount_ * sizeof(linear_detail::rowMeta));
             core_detail::FreeStorage(rows_);
         }
         rows_ = newRows;
@@ -1034,28 +1034,28 @@ private:
         return true;
     }
 
-    bool EnsureRagged() noexcept {
-        if (mode_ == FlatLayoutMode::Ragged) {
+    bool ensureRagged() noexcept {
+        if (mode_ == linearLayoutMode::ragged) {
             return true;
         }
-        const Size targetCap = flat_detail::NextCap(0, rowCount_ == 0 ? 4 : rowCount_);
-        flat_detail::RowMeta* newRows =
-            core_detail::AllocStorage<flat_detail::RowMeta>(targetCap);
+        const Size targetCap = linear_detail::nextCap(0, rowCount_ == 0 ? 4 : rowCount_);
+        linear_detail::rowMeta* newRows =
+            core_detail::AllocStorage<linear_detail::rowMeta>(targetCap);
         if (newRows == nullptr) {
             return false;
         }
         for (Size r = 0; r < rowCount_; ++r) {
-            newRows[r] = flat_detail::RowMeta{r * uniformCols_,
+            newRows[r] = linear_detail::rowMeta{r * uniformCols_,
                                               uniformCols_, uniformCols_};
         }
         rows_ = newRows;
         rowCap_ = targetCap;
         uniformCols_ = 0;
-        mode_ = FlatLayoutMode::Ragged;
+        mode_ = linearLayoutMode::ragged;
         return true;
     }
 
-    bool ReallocData(Size newCap) noexcept {
+    bool reallocData(Size newCap) noexcept {
         if (newCap == 0) {
             if (data_ != nullptr) {
                 core_detail::FreeStorage(data_);
@@ -1070,21 +1070,21 @@ private:
         }
         if (data_ != nullptr) {
             if constexpr (ftl::IsTriviallyCopyableV<T> &&
-                          flat_detail::kImplicit<T>) {
-                const Size end = LogicalFlatEnd();
+                          linear_detail::kImplicit<T>) {
+                const Size end = logicalLinearEnd();
                 if (end > 0) {
                     ftl::mem::Copy(newData, data_, end * sizeof(T));
                 }
-            } else if (mode_ == FlatLayoutMode::Ragged) {
+            } else if (mode_ == linearLayoutMode::ragged) {
                 for (Size r = 0; r < rowCount_; ++r) {
                     if (rows_[r].size > 0) {
-                        flat_detail::RelocateForward(
+                        linear_detail::relocateForward(
                             newData + rows_[r].offset,
                             data_ + rows_[r].offset, rows_[r].size);
                     }
                 }
             } else {
-                flat_detail::RelocateForward(newData, data_, dataSize_);
+                linear_detail::relocateForward(newData, data_, dataSize_);
             }
             core_detail::FreeStorage(data_);
         }
@@ -1093,31 +1093,31 @@ private:
         return true;
     }
 
-    bool EnsureRowSlack(Size row, Size neededCap) noexcept {
-        if (!EnsureRagged()) {
+    bool ensureRowSlack(Size row, Size neededCap) noexcept {
+        if (!ensureRagged()) {
             return false;
         }
-        flat_detail::RowMeta& rm = rows_[row];
+        linear_detail::rowMeta& rm = rows_[row];
         if (neededCap <= rm.cap) {
             return true;
         }
-        const Size newRowCap = flat_detail::NextCap(rm.cap, neededCap);
+        const Size newRowCap = linear_detail::nextCap(rm.cap, neededCap);
         const Size delta = newRowCap - rm.cap;
-        const Size logicalEnd = LogicalFlatEnd();
+        const Size logicalEnd = logicalLinearEnd();
         Size newEnd = 0;
-        if (flat_detail::AddOverflow(logicalEnd, delta, newEnd)) {
+        if (linear_detail::addOverflow(logicalEnd, delta, newEnd)) {
             return false;
         }
         const Size tailStart = rm.offset + rm.cap;
         if (newEnd > dataCap_) {
-            const Size newDataCap = flat_detail::NextCap(dataCap_, newEnd);
+            const Size newDataCap = linear_detail::nextCap(dataCap_, newEnd);
             T* newData = core_detail::AllocStorage<T>(newDataCap);
             if (newData == nullptr) {
                 return false;
             }
             if (data_ != nullptr) {
                 if constexpr (ftl::IsTriviallyCopyableV<T> &&
-                              flat_detail::kImplicit<T>) {
+                              linear_detail::kImplicit<T>) {
                     if (row + 1 == rowCount_) {
                         if (logicalEnd > 0) {
                             ftl::mem::Copy(newData, data_,
@@ -1144,7 +1144,7 @@ private:
                         }
                         const Size dstOff =
                             r > row ? rows_[r].offset + delta : rows_[r].offset;
-                        flat_detail::RelocateForward(newData + dstOff,
+                        linear_detail::relocateForward(newData + dstOff,
                                                      data_ + rows_[r].offset, sz);
                     }
                 }
@@ -1157,7 +1157,7 @@ private:
                 const Size idx = r - 1;
                 const Size sz = rows_[idx].size;
                 if (sz > 0) {
-                    flat_detail::RelocateBackward(
+                    linear_detail::relocateBackward(
                         data_ + rows_[idx].offset + delta,
                         data_ + rows_[idx].offset, sz);
                 }
@@ -1177,15 +1177,15 @@ private:
         return true;
     }
 
-    bool PushBackSlice(const T* src, Size count, bool aliased,
+    bool pushBackSlice(const T* src, Size count, bool aliased,
                        Size srcRow) noexcept {
-        if (mode_ == FlatLayoutMode::Empty) {
+        if (mode_ == linearLayoutMode::empty) {
             if (count > 0) {
                 T* newData = core_detail::AllocStorage<T>(count);
                 if (newData == nullptr) {
                     return false;
                 }
-                flat_detail::CopyElements(newData, src, count);
+                linear_detail::copyElements(newData, src, count);
                 data_ = newData;
                 dataCap_ = count;
                 dataSize_ = count;
@@ -1193,12 +1193,12 @@ private:
             rowCount_ = 1;
             rowCap_ = 1;
             uniformCols_ = count;
-            mode_ = FlatLayoutMode::Uniform;
+            mode_ = linearLayoutMode::uniform;
             return true;
         }
-        if (mode_ == FlatLayoutMode::Uniform && count == uniformCols_) {
+        if (mode_ == linearLayoutMode::uniform && count == uniformCols_) {
             Size newTotal = 0;
-            if (flat_detail::AddOverflow(dataSize_, count, newTotal)) {
+            if (linear_detail::addOverflow(dataSize_, count, newTotal)) {
                 return false;
             }
             if (count > 0) {
@@ -1216,12 +1216,12 @@ private:
                     copySrc = staged.data();
                 }
                 if (newTotal > dataCap_) {
-                    const Size newCap = flat_detail::NextCap(dataCap_, newTotal);
-                    if (!ReallocData(newCap)) {
+                    const Size newCap = linear_detail::nextCap(dataCap_, newTotal);
+                    if (!reallocData(newCap)) {
                         return false;
                     }
                 }
-                flat_detail::CopyElements(data_ + dataSize_, copySrc, count);
+                linear_detail::copyElements(data_ + dataSize_, copySrc, count);
             }
             dataSize_ = newTotal;
             ++rowCount_;
@@ -1233,7 +1233,7 @@ private:
             if (!staged.reserve(count)) {
                 return false;
             }
-            const T* realSrc = RowDataImpl(srcRow);
+            const T* realSrc = rowDataImpl(srcRow);
             for (Size i = 0; i < count; ++i) {
                 if (!staged.push_back(realSrc[i])) {
                     return false;
@@ -1241,33 +1241,33 @@ private:
             }
             copySrc = staged.data();
         }
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
-        if (!EnsureRowMetaCap(rowCount_ + 1)) {
+        if (!ensureRowMetaCap(rowCount_ + 1)) {
             return false;
         }
-        const Size startOffset = LogicalFlatEnd();
+        const Size startOffset = logicalLinearEnd();
         Size newEnd = 0;
-        if (flat_detail::AddOverflow(startOffset, count, newEnd)) {
+        if (linear_detail::addOverflow(startOffset, count, newEnd)) {
             return false;
         }
         if (newEnd > dataCap_) {
-            const Size newCap = flat_detail::NextCap(dataCap_, newEnd);
-            if (!ReallocData(newCap)) {
+            const Size newCap = linear_detail::nextCap(dataCap_, newEnd);
+            if (!reallocData(newCap)) {
                 return false;
             }
         }
         if (count > 0) {
-            flat_detail::CopyElements(data_ + startOffset, copySrc, count);
+            linear_detail::copyElements(data_ + startOffset, copySrc, count);
         }
-        rows_[rowCount_] = flat_detail::RowMeta{startOffset, count, count};
+        rows_[rowCount_] = linear_detail::rowMeta{startOffset, count, count};
         ++rowCount_;
         dataSize_ = newEnd;
         return true;
     }
 
-    bool RowPushBack(Size row, const T& value) noexcept {
+    bool rowPushBack(Size row, const T& value) noexcept {
         const T* valPtr = &value;
         const bool maybeAliased =
             data_ != nullptr &&
@@ -1277,18 +1277,18 @@ private:
                 reinterpret_cast<UintPtr>(data_ + dataCap_);
         if (maybeAliased) {
             T tmp(value);
-            return RowPushBackMove(row, ftl::Move(tmp));
+            return rowPushBackMove(row, ftl::Move(tmp));
         }
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
         if (rows_[row].size == kInvalidIndex) {
             return false;
         }
-        if (!EnsureRowSlack(row, rows_[row].size + 1)) {
+        if (!ensureRowSlack(row, rows_[row].size + 1)) {
             return false;
         }
-        flat_detail::RowMeta& rm = rows_[row];
+        linear_detail::rowMeta& rm = rows_[row];
         (void)ftl::ConstructAt<T>(
             static_cast<void*>(data_ + rm.offset + rm.size), value);
         ++rm.size;
@@ -1298,19 +1298,19 @@ private:
         return true;
     }
 
-    bool RowPushBackMove(Size row, T&& value) noexcept {
+    bool rowPushBackMove(Size row, T&& value) noexcept {
         T tmp(ftl::Move(value));
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
         if (rows_[row].size == kInvalidIndex) {
             return false;
         }
-        if (!EnsureRowSlack(row, rows_[row].size + 1)) {
+        if (!ensureRowSlack(row, rows_[row].size + 1)) {
             return false;
         }
-        flat_detail::RowMeta& rm = rows_[row];
-        flat_detail::MoveConstructOne(data_ + rm.offset + rm.size, tmp);
+        linear_detail::rowMeta& rm = rows_[row];
+        linear_detail::moveConstructOne(data_ + rm.offset + rm.size, tmp);
         ++rm.size;
         if (row + 1 == rowCount_) {
             dataSize_ = rm.offset + rm.size;
@@ -1318,15 +1318,15 @@ private:
         return true;
     }
 
-    bool RowPopBack(Size row) noexcept {
-        if (!EnsureRagged()) {
+    bool rowPopBack(Size row) noexcept {
+        if (!ensureRagged()) {
             return false;
         }
-        flat_detail::RowMeta& rm = rows_[row];
+        linear_detail::rowMeta& rm = rows_[row];
         if (rm.size == 0) {
             return false;
         }
-        flat_detail::DestroyElements(data_, rm.offset + rm.size - 1,
+        linear_detail::destroyElements(data_, rm.offset + rm.size - 1,
                                      rm.offset + rm.size);
         --rm.size;
         if (row + 1 == rowCount_) {
@@ -1335,36 +1335,36 @@ private:
         return true;
     }
 
-    void RowClear(Size row) noexcept {
-        if (!EnsureRagged()) {
+    void rowClear(Size row) noexcept {
+        if (!ensureRagged()) {
             return;
         }
-        flat_detail::RowMeta& rm = rows_[row];
-        flat_detail::DestroyElements(data_, rm.offset, rm.offset + rm.size);
+        linear_detail::rowMeta& rm = rows_[row];
+        linear_detail::destroyElements(data_, rm.offset, rm.offset + rm.size);
         rm.size = 0;
         if (row + 1 == rowCount_) {
             dataSize_ = rm.offset;
         }
     }
 
-    bool RowReserve(Size row, Size newCap) noexcept {
-        if (mode_ == FlatLayoutMode::Uniform && newCap <= uniformCols_) {
+    bool rowReserve(Size row, Size newCap) noexcept {
+        if (mode_ == linearLayoutMode::uniform && newCap <= uniformCols_) {
             return true;
         }
-        return EnsureRowSlack(row, newCap);
+        return ensureRowSlack(row, newCap);
     }
 
-    bool RowResize(Size row, Size newSize) noexcept {
-        const Size cur = RowSizeImpl(row);
+    bool rowResize(Size row, Size newSize) noexcept {
+        const Size cur = rowSizeImpl(row);
         if (newSize == cur) {
             return true;
         }
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
         if (newSize < cur) {
-            flat_detail::RowMeta& rm = rows_[row];
-            flat_detail::DestroyElements(data_, rm.offset + newSize,
+            linear_detail::rowMeta& rm = rows_[row];
+            linear_detail::destroyElements(data_, rm.offset + newSize,
                                          rm.offset + cur);
             rm.size = newSize;
             if (row + 1 == rowCount_) {
@@ -1372,11 +1372,11 @@ private:
             }
             return true;
         }
-        if (!EnsureRowSlack(row, newSize)) {
+        if (!ensureRowSlack(row, newSize)) {
             return false;
         }
-        flat_detail::RowMeta& rm = rows_[row];
-        flat_detail::DefaultConstructRange(data_, rm.offset + cur,
+        linear_detail::rowMeta& rm = rows_[row];
+        linear_detail::defaultConstructRange(data_, rm.offset + cur,
                                            rm.offset + newSize);
         rm.size = newSize;
         if (row + 1 == rowCount_) {
@@ -1385,18 +1385,18 @@ private:
         return true;
     }
 
-    bool RowResizeFill(Size row, Size newSize, const T& fillVal) noexcept {
-        const Size cur = RowSizeImpl(row);
+    bool rowResizeFill(Size row, Size newSize, const T& fillVal) noexcept {
+        const Size cur = rowSizeImpl(row);
         if (newSize == cur) {
             return true;
         }
         T tmp(fillVal);
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
         if (newSize < cur) {
-            flat_detail::RowMeta& rm = rows_[row];
-            flat_detail::DestroyElements(data_, rm.offset + newSize,
+            linear_detail::rowMeta& rm = rows_[row];
+            linear_detail::destroyElements(data_, rm.offset + newSize,
                                          rm.offset + cur);
             rm.size = newSize;
             if (row + 1 == rowCount_) {
@@ -1404,10 +1404,10 @@ private:
             }
             return true;
         }
-        if (!EnsureRowSlack(row, newSize)) {
+        if (!ensureRowSlack(row, newSize)) {
             return false;
         }
-        flat_detail::RowMeta& rm = rows_[row];
+        linear_detail::rowMeta& rm = rows_[row];
         for (Size i = cur; i < newSize; ++i) {
             (void)ftl::ConstructAt<T>(
                 static_cast<void*>(data_ + rm.offset + i), tmp);
@@ -1419,22 +1419,22 @@ private:
         return true;
     }
 
-    bool RowAssign(Size row, const T* src, Size count) noexcept {
-        if (mode_ == FlatLayoutMode::Uniform && count == uniformCols_) {
-            T* dst = RowDataMutableImpl(row);
-            flat_detail::DestroyElements(dst, 0, count);
-            flat_detail::CopyElements(dst, src, count);
+    bool rowAssign(Size row, const T* src, Size count) noexcept {
+        if (mode_ == linearLayoutMode::uniform && count == uniformCols_) {
+            T* dst = rowDataMutableImpl(row);
+            linear_detail::destroyElements(dst, 0, count);
+            linear_detail::copyElements(dst, src, count);
             return true;
         }
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
-        if (!EnsureRowSlack(row, count)) {
+        if (!ensureRowSlack(row, count)) {
             return false;
         }
-        flat_detail::RowMeta& rm = rows_[row];
-        flat_detail::DestroyElements(data_, rm.offset, rm.offset + rm.size);
-        flat_detail::CopyElements(data_ + rm.offset, src, count);
+        linear_detail::rowMeta& rm = rows_[row];
+        linear_detail::destroyElements(data_, rm.offset, rm.offset + rm.size);
+        linear_detail::copyElements(data_ + rm.offset, src, count);
         rm.size = count;
         if (row + 1 == rowCount_) {
             dataSize_ = rm.offset + rm.size;
@@ -1442,38 +1442,38 @@ private:
         return true;
     }
 
-    bool RowAssignFromRow(Size dstRow, const vector* srcOwner,
+    bool rowAssignFromRow(Size dstRow, const vector* srcOwner,
                           Size srcRow) noexcept {
-        const Size count = srcOwner->RowSizeImpl(srcRow);
+        const Size count = srcOwner->rowSizeImpl(srcRow);
         if (srcOwner == this && count > 0) {
             vector<T> staged;
             if (!staged.reserve(count)) {
                 return false;
             }
-            const T* s = srcOwner->RowDataImpl(srcRow);
+            const T* s = srcOwner->rowDataImpl(srcRow);
             for (Size i = 0; i < count; ++i) {
                 if (!staged.push_back(s[i])) {
                     return false;
                 }
             }
-            return RowAssign(dstRow, staged.data(), count);
+            return rowAssign(dstRow, staged.data(), count);
         }
-        return RowAssign(dstRow, srcOwner->RowDataImpl(srcRow), count);
+        return rowAssign(dstRow, srcOwner->rowDataImpl(srcRow), count);
     }
 
-    bool CopyFrom(const vector& other) noexcept {
+    bool copyFrom(const vector& other) noexcept {
         clear();
         if (other.rowCount_ == 0) {
             return true;
         }
-        if (other.mode_ == FlatLayoutMode::Uniform) {
+        if (other.mode_ == linearLayoutMode::uniform) {
             const Size total = other.dataSize_;
             if (total > 0) {
                 T* newData = core_detail::AllocStorage<T>(total);
                 if (newData == nullptr) {
                     return false;
                 }
-                flat_detail::CopyElements(newData, other.data_, total);
+                linear_detail::copyElements(newData, other.data_, total);
                 data_ = newData;
                 dataSize_ = total;
                 dataCap_ = total;
@@ -1481,18 +1481,18 @@ private:
             rowCount_ = other.rowCount_;
             rowCap_ = other.rowCount_;
             uniformCols_ = other.uniformCols_;
-            mode_ = FlatLayoutMode::Uniform;
+            mode_ = linearLayoutMode::uniform;
             return true;
         }
         Size totalElems = 0;
         for (Size r = 0; r < other.rowCount_; ++r) {
-            if (flat_detail::AddOverflow(totalElems, other.rows_[r].size,
+            if (linear_detail::addOverflow(totalElems, other.rows_[r].size,
                                          totalElems)) {
                 return false;
             }
         }
-        flat_detail::RowMeta* newRows =
-            core_detail::AllocStorage<flat_detail::RowMeta>(other.rowCount_);
+        linear_detail::rowMeta* newRows =
+            core_detail::AllocStorage<linear_detail::rowMeta>(other.rowCount_);
         if (newRows == nullptr) {
             return false;
         }
@@ -1508,10 +1508,10 @@ private:
         for (Size r = 0; r < other.rowCount_; ++r) {
             const Size sz = other.rows_[r].size;
             if (sz > 0) {
-                flat_detail::CopyElements(
+                linear_detail::copyElements(
                     newData + pos, other.data_ + other.rows_[r].offset, sz);
             }
-            newRows[r] = flat_detail::RowMeta{pos, sz, sz};
+            newRows[r] = linear_detail::rowMeta{pos, sz, sz};
             pos += sz;
         }
         data_ = newData;
@@ -1521,40 +1521,40 @@ private:
         rowCount_ = other.rowCount_;
         rowCap_ = other.rowCount_;
         uniformCols_ = 0;
-        mode_ = FlatLayoutMode::Ragged;
+        mode_ = linearLayoutMode::ragged;
         return true;
     }
 
     T* data_ = nullptr;
     Size dataSize_ = 0;
     Size dataCap_ = 0;
-    flat_detail::RowMeta* rows_ = nullptr;
+    linear_detail::rowMeta* rows_ = nullptr;
     Size rowCount_ = 0;
     Size rowCap_ = 0;
     Size uniformCols_ = 0;
-    FlatLayoutMode mode_ = FlatLayoutMode::Empty;
+    linearLayoutMode mode_ = linearLayoutMode::empty;
     FTL_CORE_DEBUG_OWNER_FIELD
 };
 
 // 3D flattened specialization: ftl::vector<ftl::vector<ftl::vector<T>>>.
 // Single contiguous 1D T* data_ buffer; zero metadata allocation when Uniform.
 template <typename T>
-    requires (!IsVectorSpecialization<T>::value)
+    requires (!isVectorSpecialization<T>::value)
 class vector<vector<vector<T>>> {
 public:
     static_assert(!ftl::IsReference<T>::value && !ftl::IsVoid<T>::value,
                   "3D nested vector value type must be an object type");
 
-    using SizeType = Size;
-    using ElementType = T;
+    using sizeType = Size;
+    using elementType = T;
 
-    class ConstRowProxy {
+    class constRowProxy {
     public:
-        ConstRowProxy(const vector* owner, Size z, Size y) noexcept
+        constRowProxy(const vector* owner, Size z, Size y) noexcept
             : owner_(owner), z_(z), y_(y) {}
-        Size size() const noexcept { return owner_->RowLen(z_, y_); }
+        Size size() const noexcept { return owner_->rowLen(z_, y_); }
         bool empty() const noexcept { return size() == 0; }
-        const T* data() const noexcept { return owner_->RowPtr(z_, y_); }
+        const T* data() const noexcept { return owner_->rowPtr(z_, y_); }
         const T* begin() const noexcept { return data(); }
         const T* end() const noexcept { return data() + size(); }
         const T& operator[](Size x) const noexcept { return data()[x]; }
@@ -1570,14 +1570,14 @@ public:
         Size y_ = 0;
     };
 
-    class RowProxy {
+    class rowProxy {
     public:
-        RowProxy(vector* owner, Size z, Size y) noexcept
+        rowProxy(vector* owner, Size z, Size y) noexcept
             : owner_(owner), z_(z), y_(y) {}
-        Size size() const noexcept { return owner_->RowLen(z_, y_); }
+        Size size() const noexcept { return owner_->rowLen(z_, y_); }
         bool empty() const noexcept { return size() == 0; }
-        T* data() noexcept { return owner_->RowPtrMut(z_, y_); }
-        const T* data() const noexcept { return owner_->RowPtr(z_, y_); }
+        T* data() noexcept { return owner_->rowPtrMut(z_, y_); }
+        const T* data() const noexcept { return owner_->rowPtr(z_, y_); }
         T* begin() noexcept { return data(); }
         T* end() noexcept { return data() + size(); }
         const T* begin() const noexcept { return data(); }
@@ -1589,12 +1589,12 @@ public:
             return x >= size() ? nullptr : data() + x;
         }
         bool push_back(const T& value) noexcept {
-            return owner_->RowPushBack(z_, y_, value);
+            return owner_->rowPushBack(z_, y_, value);
         }
-        bool pop_back() noexcept { return owner_->RowPopBack(z_, y_); }
-        void clear() noexcept { owner_->RowClear(z_, y_); }
-        operator ConstRowProxy() const noexcept {
-            return ConstRowProxy(owner_, z_, y_);
+        bool pop_back() noexcept { return owner_->rowPopBack(z_, y_); }
+        void clear() noexcept { owner_->rowClear(z_, y_); }
+        operator constRowProxy() const noexcept {
+            return constRowProxy(owner_, z_, y_);
         }
 
     private:
@@ -1603,14 +1603,14 @@ public:
         Size y_ = 0;
     };
 
-    class ConstPlaneProxy {
+    class constPlaneProxy {
     public:
-        ConstPlaneProxy(const vector* owner, Size z) noexcept
+        constPlaneProxy(const vector* owner, Size z) noexcept
             : owner_(owner), z_(z) {}
-        Size size() const noexcept { return owner_->PlaneRows(z_); }
+        Size size() const noexcept { return owner_->planeRows(z_); }
         bool empty() const noexcept { return size() == 0; }
-        ConstRowProxy operator[](Size y) const noexcept {
-            return ConstRowProxy(owner_, z_, y);
+        constRowProxy operator[](Size y) const noexcept {
+            return constRowProxy(owner_, z_, y);
         }
 
     private:
@@ -1618,19 +1618,19 @@ public:
         Size z_ = 0;
     };
 
-    class PlaneProxy {
+    class planeProxy {
     public:
-        PlaneProxy(vector* owner, Size z) noexcept : owner_(owner), z_(z) {}
-        Size size() const noexcept { return owner_->PlaneRows(z_); }
+        planeProxy(vector* owner, Size z) noexcept : owner_(owner), z_(z) {}
+        Size size() const noexcept { return owner_->planeRows(z_); }
         bool empty() const noexcept { return size() == 0; }
-        RowProxy operator[](Size y) noexcept {
-            return RowProxy(owner_, z_, y);
+        rowProxy operator[](Size y) noexcept {
+            return rowProxy(owner_, z_, y);
         }
-        ConstRowProxy operator[](Size y) const noexcept {
-            return ConstRowProxy(owner_, z_, y);
+        constRowProxy operator[](Size y) const noexcept {
+            return constRowProxy(owner_, z_, y);
         }
-        operator ConstPlaneProxy() const noexcept {
-            return ConstPlaneProxy(owner_, z_);
+        operator constPlaneProxy() const noexcept {
+            return constPlaneProxy(owner_, z_);
         }
 
     private:
@@ -1644,8 +1644,8 @@ public:
         (void)resize(d, r, c, fillVal);
     }
     vector(const vector& other) noexcept {
-        other.DebugTouch("copy");
-        (void)CopyFrom(other);
+        other.debugTouch("copy");
+        (void)copyFrom(other);
     }
     vector(vector&& other) noexcept
         : data_(other.data_),
@@ -1658,22 +1658,22 @@ public:
           uniformRows_(other.uniformRows_),
           uniformCols_(other.uniformCols_),
           mode_(other.mode_) {
-        other.ResetEmpty();
+        other.resetEmpty();
         FTL_CORE_DEBUG_TAKE(other);
     }
     ~vector() noexcept {
-        DebugTouch("destroy");
-        Release();
+        debugTouch("destroy");
+        release();
     }
 
     vector& operator=(const vector& other) noexcept {
-        DebugTouch("copy assign");
+        debugTouch("copy assign");
         if (this == &other) {
             return *this;
         }
-        other.DebugTouch("copy assign");
+        other.debugTouch("copy assign");
         vector copy;
-        if (!copy.CopyFrom(other)) {
+        if (!copy.copyFrom(other)) {
             return *this;
         }
         swap(copy);
@@ -1683,11 +1683,11 @@ public:
     }
 
     vector& operator=(vector&& other) noexcept {
-        DebugTouch("move assign");
+        debugTouch("move assign");
         if (this == &other) {
             return *this;
         }
-        Release();
+        release();
         data_ = other.data_;
         dataSize_ = other.dataSize_;
         dataCap_ = other.dataCap_;
@@ -1698,14 +1698,14 @@ public:
         uniformRows_ = other.uniformRows_;
         uniformCols_ = other.uniformCols_;
         mode_ = other.mode_;
-        other.ResetEmpty();
+        other.resetEmpty();
         FTL_CORE_DEBUG_TAKE(other);
         FTL_CORE_DEBUG_CLAIM();
         return *this;
     }
 
 #ifndef NDEBUG
-    void DebugDetachOwner() noexcept { FTL_CORE_DEBUG_FORGET(); }
+    void debugDetachOwner() noexcept { FTL_CORE_DEBUG_FORGET(); }
 #endif
 
     Size size() const noexcept { return planeCount_; }
@@ -1713,47 +1713,47 @@ public:
     Size rows() const noexcept { return uniformRows_; }
     Size cols() const noexcept { return uniformCols_; }
     bool empty() const noexcept { return planeCount_ == 0; }
-    Size flatSize() const noexcept { return dataSize_; }
-    Size flatCapacity() const noexcept { return dataCap_; }
-    T* flatData() noexcept { return data_; }
-    const T* flatData() const noexcept { return data_; }
+    Size linearSize() const noexcept { return dataSize_; }
+    Size linearCapacity() const noexcept { return dataCap_; }
+    T* linearData() noexcept { return data_; }
+    const T* linearData() const noexcept { return data_; }
     bool isUniform() const noexcept {
-        return mode_ == FlatLayoutMode::Uniform ||
-               mode_ == FlatLayoutMode::Empty;
+        return mode_ == linearLayoutMode::uniform ||
+               mode_ == linearLayoutMode::empty;
     }
-    FlatLayoutMode layoutMode() const noexcept { return mode_; }
+    linearLayoutMode layoutMode() const noexcept { return mode_; }
 
-    PlaneProxy operator[](Size z) noexcept {
-        DebugTouch("operator[]");
-        return PlaneProxy(this, z);
+    planeProxy operator[](Size z) noexcept {
+        debugTouch("operator[]");
+        return planeProxy(this, z);
     }
-    ConstPlaneProxy operator[](Size z) const noexcept {
-        DebugTouch("operator[]");
-        return ConstPlaneProxy(this, z);
+    constPlaneProxy operator[](Size z) const noexcept {
+        debugTouch("operator[]");
+        return constPlaneProxy(this, z);
     }
 
     T& operator()(Size z, Size y, Size x) noexcept {
-        return RowPtrMut(z, y)[x];
+        return rowPtrMut(z, y)[x];
     }
     const T& operator()(Size z, Size y, Size x) const noexcept {
-        return RowPtr(z, y)[x];
+        return rowPtr(z, y)[x];
     }
 
     T* at(Size z, Size y, Size x) noexcept {
-        if (z >= planeCount_ || y >= PlaneRows(z) || x >= RowLen(z, y)) {
+        if (z >= planeCount_ || y >= planeRows(z) || x >= rowLen(z, y)) {
             return nullptr;
         }
-        return RowPtrMut(z, y) + x;
+        return rowPtrMut(z, y) + x;
     }
     const T* at(Size z, Size y, Size x) const noexcept {
-        if (z >= planeCount_ || y >= PlaneRows(z) || x >= RowLen(z, y)) {
+        if (z >= planeCount_ || y >= planeRows(z) || x >= rowLen(z, y)) {
             return nullptr;
         }
-        return RowPtr(z, y) + x;
+        return rowPtr(z, y) + x;
     }
 
     void clear() noexcept {
-        DestroyAll();
+        destroyAll();
         if (planes_ != nullptr) {
             core_detail::FreeStorage(planes_);
             planes_ = nullptr;
@@ -1767,14 +1767,14 @@ public:
         rowMetaCount_ = 0;
         uniformRows_ = 0;
         uniformCols_ = 0;
-        mode_ = FlatLayoutMode::Empty;
+        mode_ = linearLayoutMode::empty;
     }
 
     bool resize(Size d, Size r, Size c) noexcept {
         Size dr = 0;
         Size total = 0;
-        if (flat_detail::MulOverflow(d, r, dr) ||
-            flat_detail::MulOverflow(dr, c, total)) {
+        if (linear_detail::mulOverflow(d, r, dr) ||
+            linear_detail::mulOverflow(dr, c, total)) {
             return false;
         }
         T* newData = nullptr;
@@ -1783,24 +1783,24 @@ public:
             if (newData == nullptr) {
                 return false;
             }
-            flat_detail::DefaultConstructRange(newData, 0, total);
+            linear_detail::defaultConstructRange(newData, 0, total);
         }
-        Release();
+        release();
         data_ = newData;
         dataSize_ = total;
         dataCap_ = total;
         planeCount_ = d;
         uniformRows_ = r;
         uniformCols_ = c;
-        mode_ = d == 0 ? FlatLayoutMode::Empty : FlatLayoutMode::Uniform;
+        mode_ = d == 0 ? linearLayoutMode::empty : linearLayoutMode::uniform;
         return true;
     }
 
     bool resize(Size d, Size r, Size c, const T& fillVal) noexcept {
         Size dr = 0;
         Size total = 0;
-        if (flat_detail::MulOverflow(d, r, dr) ||
-            flat_detail::MulOverflow(dr, c, total)) {
+        if (linear_detail::mulOverflow(d, r, dr) ||
+            linear_detail::mulOverflow(dr, c, total)) {
             return false;
         }
         T tmp(fillVal);
@@ -1815,23 +1815,23 @@ public:
                     static_cast<void*>(newData + i), tmp);
             }
         }
-        Release();
+        release();
         data_ = newData;
         dataSize_ = total;
         dataCap_ = total;
         planeCount_ = d;
         uniformRows_ = r;
         uniformCols_ = c;
-        mode_ = d == 0 ? FlatLayoutMode::Empty : FlatLayoutMode::Uniform;
+        mode_ = d == 0 ? linearLayoutMode::empty : linearLayoutMode::uniform;
         return true;
     }
 
     bool compact() noexcept {
         if (planeCount_ == 0) {
-            Release();
+            release();
             return true;
         }
-        if (mode_ == FlatLayoutMode::Uniform) {
+        if (mode_ == linearLayoutMode::uniform) {
             if (dataCap_ == dataSize_) {
                 return true;
             }
@@ -1840,7 +1840,7 @@ public:
                 return false;
             }
             if (dataSize_ > 0) {
-                flat_detail::RelocateForward(newData, data_, dataSize_);
+                linear_detail::relocateForward(newData, data_, dataSize_);
             }
             if (data_ != nullptr) {
                 core_detail::FreeStorage(data_);
@@ -1862,7 +1862,7 @@ public:
                 if (len != firstCols) {
                     allEqual = false;
                 }
-                if (flat_detail::AddOverflow(total, len, total)) {
+                if (linear_detail::addOverflow(total, len, total)) {
                     return false;
                 }
             }
@@ -1874,9 +1874,9 @@ public:
         Size pos = 0;
         for (Size z = 0; z < planeCount_; ++z) {
             for (Size y = 0; y < planes_[z].rowCount; ++y) {
-                flat_detail::RowMeta& rm = rowMetas_[planes_[z].rowOffset + y];
+                linear_detail::rowMeta& rm = rowMetas_[planes_[z].rowOffset + y];
                 if (rm.size > 0) {
-                    flat_detail::RelocateForward(newData + pos, data_ + rm.offset, rm.size);
+                    linear_detail::relocateForward(newData + pos, data_ + rm.offset, rm.size);
                 }
                 rm.offset = pos;
                 rm.cap = rm.size;
@@ -1897,14 +1897,14 @@ public:
             rowMetaCount_ = 0;
             uniformRows_ = firstRows;
             uniformCols_ = firstCols;
-            mode_ = FlatLayoutMode::Uniform;
+            mode_ = linearLayoutMode::uniform;
         }
         return true;
     }
 
     void swap(vector& other) noexcept {
-        DebugTouch("swap");
-        other.DebugTouch("swap");
+        debugTouch("swap");
+        other.debugTouch("swap");
         ftl::Swap(data_, other.data_);
         ftl::Swap(dataSize_, other.dataSize_);
         ftl::Swap(dataCap_, other.dataCap_);
@@ -1919,10 +1919,10 @@ public:
     }
 
 private:
-    void DebugTouch(const char* op) const noexcept {
+    void debugTouch(const char* op) const noexcept {
         FTL_CORE_DEBUG_TOUCH(Vector, op);
     }
-    void ResetEmpty() noexcept {
+    void resetEmpty() noexcept {
         data_ = nullptr;
         dataSize_ = 0;
         dataCap_ = 0;
@@ -1932,45 +1932,45 @@ private:
         rowMetaCount_ = 0;
         uniformRows_ = 0;
         uniformCols_ = 0;
-        mode_ = FlatLayoutMode::Empty;
+        mode_ = linearLayoutMode::empty;
     }
-    Size PlaneRows(Size z) const noexcept {
-        return mode_ == FlatLayoutMode::Ragged ? planes_[z].rowCount : uniformRows_;
+    Size planeRows(Size z) const noexcept {
+        return mode_ == linearLayoutMode::ragged ? planes_[z].rowCount : uniformRows_;
     }
-    Size RowLen(Size z, Size y) const noexcept {
-        if (mode_ == FlatLayoutMode::Ragged) {
+    Size rowLen(Size z, Size y) const noexcept {
+        if (mode_ == linearLayoutMode::ragged) {
             return rowMetas_[planes_[z].rowOffset + y].size;
         }
         return uniformCols_;
     }
-    const T* RowPtr(Size z, Size y) const noexcept {
-        if (mode_ == FlatLayoutMode::Ragged) {
+    const T* rowPtr(Size z, Size y) const noexcept {
+        if (mode_ == linearLayoutMode::ragged) {
             return data_ + rowMetas_[planes_[z].rowOffset + y].offset;
         }
         return data_ + (z * uniformRows_ + y) * uniformCols_;
     }
-    T* RowPtrMut(Size z, Size y) noexcept {
-        if (mode_ == FlatLayoutMode::Ragged) {
+    T* rowPtrMut(Size z, Size y) noexcept {
+        if (mode_ == linearLayoutMode::ragged) {
             return data_ + rowMetas_[planes_[z].rowOffset + y].offset;
         }
         return data_ + (z * uniformRows_ + y) * uniformCols_;
     }
-    void DestroyAll() noexcept {
+    void destroyAll() noexcept {
         if (data_ == nullptr || planeCount_ == 0) {
             return;
         }
-        if (mode_ == FlatLayoutMode::Ragged) {
+        if (mode_ == linearLayoutMode::ragged) {
             for (Size i = 0; i < rowMetaCount_; ++i) {
-                flat_detail::DestroyElements(
+                linear_detail::destroyElements(
                     data_, rowMetas_[i].offset,
                     rowMetas_[i].offset + rowMetas_[i].size);
             }
         } else {
-            flat_detail::DestroyElements(data_, 0, dataSize_);
+            linear_detail::destroyElements(data_, 0, dataSize_);
         }
     }
-    void Release() noexcept {
-        DestroyAll();
+    void release() noexcept {
+        destroyAll();
         if (data_ != nullptr) {
             core_detail::FreeStorage(data_);
         }
@@ -1980,38 +1980,38 @@ private:
         if (rowMetas_ != nullptr) {
             core_detail::FreeStorage(rowMetas_);
         }
-        ResetEmpty();
+        resetEmpty();
     }
-    bool EnsureRagged() noexcept {
-        if (mode_ == FlatLayoutMode::Ragged) {
+    bool ensureRagged() noexcept {
+        if (mode_ == linearLayoutMode::ragged) {
             return true;
         }
         if (planeCount_ == 0) {
             return false;
         }
         Size totalRows = 0;
-        if (flat_detail::MulOverflow(planeCount_, uniformRows_, totalRows)) {
+        if (linear_detail::mulOverflow(planeCount_, uniformRows_, totalRows)) {
             return false;
         }
-        flat_detail::PlaneMeta* pm =
-            core_detail::AllocStorage<flat_detail::PlaneMeta>(planeCount_);
+        linear_detail::planeMeta* pm =
+            core_detail::AllocStorage<linear_detail::planeMeta>(planeCount_);
         if (pm == nullptr) {
             return false;
         }
-        flat_detail::RowMeta* rm =
+        linear_detail::rowMeta* rm =
             totalRows > 0
-                ? core_detail::AllocStorage<flat_detail::RowMeta>(totalRows)
+                ? core_detail::AllocStorage<linear_detail::rowMeta>(totalRows)
                 : nullptr;
         if (totalRows > 0 && rm == nullptr) {
             core_detail::FreeStorage(pm);
             return false;
         }
         for (Size z = 0; z < planeCount_; ++z) {
-            pm[z] = flat_detail::PlaneMeta{z * uniformRows_, uniformRows_,
+            pm[z] = linear_detail::planeMeta{z * uniformRows_, uniformRows_,
                                            uniformRows_};
             for (Size y = 0; y < uniformRows_; ++y) {
                 const Size idx = z * uniformRows_ + y;
-                rm[idx] = flat_detail::RowMeta{idx * uniformCols_,
+                rm[idx] = linear_detail::rowMeta{idx * uniformCols_,
                                                uniformCols_, uniformCols_};
             }
         }
@@ -2020,31 +2020,31 @@ private:
         rowMetaCount_ = totalRows;
         uniformRows_ = 0;
         uniformCols_ = 0;
-        mode_ = FlatLayoutMode::Ragged;
+        mode_ = linearLayoutMode::ragged;
         return true;
     }
-    bool RowPushBack(Size z, Size y, const T& value) noexcept {
+    bool rowPushBack(Size z, Size y, const T& value) noexcept {
         T tmp(value);
-        if (!EnsureRagged()) {
+        if (!ensureRagged()) {
             return false;
         }
         const Size globalRow = planes_[z].rowOffset + y;
-        flat_detail::RowMeta& rm = rowMetas_[globalRow];
+        linear_detail::rowMeta& rm = rowMetas_[globalRow];
         if (rm.size == kInvalidIndex) {
             return false;
         }
         if (rm.size == rm.cap) {
-            const Size newRowCap = flat_detail::NextCap(rm.cap, rm.size + 1);
+            const Size newRowCap = linear_detail::nextCap(rm.cap, rm.size + 1);
             const Size delta = newRowCap - rm.cap;
             Size newEnd = 0;
-            if (flat_detail::AddOverflow(
+            if (linear_detail::addOverflow(
                     rowMetas_[rowMetaCount_ - 1].offset +
                         rowMetas_[rowMetaCount_ - 1].cap,
                     delta, newEnd)) {
                 return false;
             }
             if (newEnd > dataCap_) {
-                const Size newDataCap = flat_detail::NextCap(dataCap_, newEnd);
+                const Size newDataCap = linear_detail::nextCap(dataCap_, newEnd);
                 T* newData = core_detail::AllocStorage<T>(newDataCap);
                 if (newData == nullptr) {
                     return false;
@@ -2054,7 +2054,7 @@ private:
                         const Size dstOff = i > globalRow
                                                 ? rowMetas_[i].offset + delta
                                                 : rowMetas_[i].offset;
-                        flat_detail::RelocateForward(
+                        linear_detail::relocateForward(
                             newData + dstOff, data_ + rowMetas_[i].offset,
                             rowMetas_[i].size);
                     }
@@ -2068,7 +2068,7 @@ private:
                 for (Size i = rowMetaCount_; i > globalRow + 1; --i) {
                     const Size idx = i - 1;
                     if (rowMetas_[idx].size > 0) {
-                        flat_detail::RelocateBackward(
+                        linear_detail::relocateBackward(
                             data_ + rowMetas_[idx].offset + delta,
                             data_ + rowMetas_[idx].offset, rowMetas_[idx].size);
                     }
@@ -2079,50 +2079,50 @@ private:
             }
             rm.cap = newRowCap;
         }
-        flat_detail::MoveConstructOne(data_ + rm.offset + rm.size, tmp);
+        linear_detail::moveConstructOne(data_ + rm.offset + rm.size, tmp);
         ++rm.size;
         dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
                     rowMetas_[rowMetaCount_ - 1].size;
         return true;
     }
-    bool RowPopBack(Size z, Size y) noexcept {
-        if (!EnsureRagged()) {
+    bool rowPopBack(Size z, Size y) noexcept {
+        if (!ensureRagged()) {
             return false;
         }
         const Size globalRow = planes_[z].rowOffset + y;
-        flat_detail::RowMeta& rm = rowMetas_[globalRow];
+        linear_detail::rowMeta& rm = rowMetas_[globalRow];
         if (rm.size == 0) {
             return false;
         }
-        flat_detail::DestroyElements(data_, rm.offset + rm.size - 1,
+        linear_detail::destroyElements(data_, rm.offset + rm.size - 1,
                                      rm.offset + rm.size);
         --rm.size;
         dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
                     rowMetas_[rowMetaCount_ - 1].size;
         return true;
     }
-    void RowClear(Size z, Size y) noexcept {
-        if (!EnsureRagged()) {
+    void rowClear(Size z, Size y) noexcept {
+        if (!ensureRagged()) {
             return;
         }
         const Size globalRow = planes_[z].rowOffset + y;
-        flat_detail::RowMeta& rm = rowMetas_[globalRow];
-        flat_detail::DestroyElements(data_, rm.offset, rm.offset + rm.size);
+        linear_detail::rowMeta& rm = rowMetas_[globalRow];
+        linear_detail::destroyElements(data_, rm.offset, rm.offset + rm.size);
         rm.size = 0;
         dataSize_ = rowMetas_[rowMetaCount_ - 1].offset +
                     rowMetas_[rowMetaCount_ - 1].size;
     }
-    bool CopyFrom(const vector& other) noexcept {
-        Release();
+    bool copyFrom(const vector& other) noexcept {
+        release();
         if (other.planeCount_ == 0) {
             return true;
         }
-        if (other.mode_ == FlatLayoutMode::Uniform) {
+        if (other.mode_ == linearLayoutMode::uniform) {
             Size dr = 0;
             Size total = 0;
-            if (flat_detail::MulOverflow(other.planeCount_, other.uniformRows_,
+            if (linear_detail::mulOverflow(other.planeCount_, other.uniformRows_,
                                          dr) ||
-                flat_detail::MulOverflow(dr, other.uniformCols_, total)) {
+                linear_detail::mulOverflow(dr, other.uniformCols_, total)) {
                 return false;
             }
             T* newData = total > 0 ? core_detail::AllocStorage<T>(total) : nullptr;
@@ -2130,7 +2130,7 @@ private:
                 return false;
             }
             if (total > 0) {
-                flat_detail::CopyElements(newData, other.data_, total);
+                linear_detail::copyElements(newData, other.data_, total);
             }
             data_ = newData;
             dataSize_ = total;
@@ -2138,17 +2138,17 @@ private:
             planeCount_ = other.planeCount_;
             uniformRows_ = other.uniformRows_;
             uniformCols_ = other.uniformCols_;
-            mode_ = FlatLayoutMode::Uniform;
+            mode_ = linearLayoutMode::uniform;
             return true;
         }
-        flat_detail::PlaneMeta* pm =
-            core_detail::AllocStorage<flat_detail::PlaneMeta>(other.planeCount_);
+        linear_detail::planeMeta* pm =
+            core_detail::AllocStorage<linear_detail::planeMeta>(other.planeCount_);
         if (pm == nullptr) {
             return false;
         }
-        flat_detail::RowMeta* rm =
+        linear_detail::rowMeta* rm =
             other.rowMetaCount_ > 0
-                ? core_detail::AllocStorage<flat_detail::RowMeta>(other.rowMetaCount_)
+                ? core_detail::AllocStorage<linear_detail::rowMeta>(other.rowMetaCount_)
                 : nullptr;
         if (other.rowMetaCount_ > 0 && rm == nullptr) {
             core_detail::FreeStorage(pm);
@@ -2156,7 +2156,7 @@ private:
         }
         Size total = 0;
         for (Size i = 0; i < other.rowMetaCount_; ++i) {
-            if (flat_detail::AddOverflow(total, other.rowMetas_[i].size, total)) {
+            if (linear_detail::addOverflow(total, other.rowMetas_[i].size, total)) {
                 core_detail::FreeStorage(pm);
                 if (rm != nullptr) {
                     core_detail::FreeStorage(rm);
@@ -2173,15 +2173,15 @@ private:
             return false;
         }
         ftl::mem::Copy(pm, other.planes_,
-                       other.planeCount_ * sizeof(flat_detail::PlaneMeta));
+                       other.planeCount_ * sizeof(linear_detail::planeMeta));
         Size pos = 0;
         for (Size i = 0; i < other.rowMetaCount_; ++i) {
             const Size sz = other.rowMetas_[i].size;
             if (sz > 0) {
-                flat_detail::CopyElements(
+                linear_detail::copyElements(
                     newData + pos, other.data_ + other.rowMetas_[i].offset, sz);
             }
-            rm[i] = flat_detail::RowMeta{pos, sz, sz};
+            rm[i] = linear_detail::rowMeta{pos, sz, sz};
             pos += sz;
         }
         data_ = newData;
@@ -2193,20 +2193,20 @@ private:
         rowMetaCount_ = other.rowMetaCount_;
         uniformRows_ = 0;
         uniformCols_ = 0;
-        mode_ = FlatLayoutMode::Ragged;
+        mode_ = linearLayoutMode::ragged;
         return true;
     }
 
     T* data_ = nullptr;
     Size dataSize_ = 0;
     Size dataCap_ = 0;
-    flat_detail::PlaneMeta* planes_ = nullptr;
-    flat_detail::RowMeta* rowMetas_ = nullptr;
+    linear_detail::planeMeta* planes_ = nullptr;
+    linear_detail::rowMeta* rowMetas_ = nullptr;
     Size planeCount_ = 0;
     Size rowMetaCount_ = 0;
     Size uniformRows_ = 0;
     Size uniformCols_ = 0;
-    FlatLayoutMode mode_ = FlatLayoutMode::Empty;
+    linearLayoutMode mode_ = linearLayoutMode::empty;
     FTL_CORE_DEBUG_OWNER_FIELD
 };
 
@@ -2231,22 +2231,22 @@ bool operator!=(const vector<vector<T>>& lhs,
 }
 
 template <typename T, Size Dims = 2>
-struct FlatVectorSelector {
+struct linearVectorSelector {
     static_assert(Dims == 2 || Dims == 3,
-                  "flatVector supports 2 or 3 dimensions");
+                  "linearVector supports 2 or 3 dimensions");
 };
 
 template <typename T>
-struct FlatVectorSelector<T, 2> {
-    using Type = vector<vector<T>>;
+struct linearVectorSelector<T, 2> {
+    using type = vector<vector<T>>;
 };
 
 template <typename T>
-struct FlatVectorSelector<T, 3> {
-    using Type = vector<vector<vector<T>>>;
+struct linearVectorSelector<T, 3> {
+    using type = vector<vector<vector<T>>>;
 };
 
 template <typename T, Size Dims = 2>
-using flatVector = typename FlatVectorSelector<T, Dims>::Type;
+using linearVector = typename linearVectorSelector<T, Dims>::type;
 
 } // namespace ftl

@@ -193,7 +193,7 @@ Result Vec2DFtlStandard() {
 Result Vec2DFtlOptimized() {
     auto t0 = Clock::now();
     ftl::vector<ftl::vector<int>> g(kRows, kCols);
-    int* p = g.flatData();
+    int* p = g.linearData();
     for (std::size_t r = 0; r < kRows; ++r) {
         int* row = p + r * kCols;
         for (std::size_t c = 0; c < kCols; ++c) {
@@ -201,7 +201,7 @@ Result Vec2DFtlOptimized() {
         }
     }
     std::uint64_t sum = 0;
-    const std::size_t total = g.flatSize();
+    const std::size_t total = g.linearSize();
     for (std::size_t i = 0; i < total; ++i) {
         sum += static_cast<std::uint64_t>(p[i]);
     }
@@ -303,7 +303,7 @@ Result Vec3DFtlStandard() {
 Result Vec3DFtlOptimized() {
     auto t0 = Clock::now();
     ftl::vector<ftl::vector<ftl::vector<int>>> c(kD, kY, kX);
-    int* p = c.flatData();
+    int* p = c.linearData();
     for (std::size_t z = 0; z < kD; ++z)
         for (std::size_t y = 0; y < kY; ++y) {
             int* row = p + (z * kY + y) * kX;
