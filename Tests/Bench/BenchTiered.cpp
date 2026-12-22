@@ -616,7 +616,11 @@ Result SortStlOptimized() {
 
 // ---------------- 6. String SSO/Heap mix ----------------
 constexpr std::size_t kStrOps = 100000;
+#if defined(_MSC_VER)
+__declspec(noinline) const char* RuntimeNeedle() {
+#else
 __attribute__((noinline)) const char* RuntimeNeedle() {
+#endif
     static const char kNeedle[] = "pay";
     return kNeedle;
 }

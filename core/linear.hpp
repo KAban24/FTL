@@ -179,8 +179,8 @@ struct isVectorSpecialization<vector<T>> {
     static constexpr bool value = true;
 };
 
-// 2D flattened specialization: ftl::vector<ftl::vector<T>>.
-// Single contiguous 1D T* data_ buffer; zero rowMeta allocation when Uniform.
+// 2D linear specialization: ftl::vector<ftl::vector<T>>.
+// Single contiguous 1D T* data_ buffer; zero rowMeta allocation when uniform.
 template <typename T>
     requires (!isVectorSpecialization<T>::value)
 class vector<vector<T>> {

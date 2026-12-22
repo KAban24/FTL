@@ -13,6 +13,9 @@
 #if defined(__GNUC__) || defined(__clang__)
 #  define FTL_CORE_VECTOR_ALWAYS_INLINE inline __attribute__((always_inline))
 #  define FTL_CORE_VECTOR_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#  define FTL_CORE_VECTOR_ALWAYS_INLINE __forceinline
+#  define FTL_CORE_VECTOR_NOINLINE __declspec(noinline)
 #else
 #  define FTL_CORE_VECTOR_ALWAYS_INLINE inline
 #  define FTL_CORE_VECTOR_NOINLINE
@@ -33,6 +36,9 @@
           (__is_aggregate(T) || \
            __is_trivially_constructible(T, const T&) || \
            __is_trivially_constructible(T, T&&))))
+#  elif defined(_MSC_VER)
+#    define FTL_VECTOR_IMPLICIT_LIFETIME(T) \
+        (ftl::IsTriviallyCopyableV<T> && ftl::IsTriviallyDestructibleV<T>)
 #  else
 #    define FTL_VECTOR_IMPLICIT_LIFETIME(T) false
 #  endif
@@ -293,7 +299,11 @@ public:
             if constexpr (sizeof(T) == 1 && kImplicitLifetime &&
                           (ftl::IsArithmeticV<T> || ftl::IsEnumV<T>)) {
                 unsigned char fillByte = 0;
+#if defined(__GNUC__) || defined(__clang__)
                 __builtin_memcpy(&fillByte, &temporary, 1);
+#else
+                fillByte = *reinterpret_cast<const unsigned char*>(&temporary);
+#endif
                 ftl::mem::Fill(begin_ + currentSize, fillByte,
                                newSize - currentSize);
                 end_ = begin_ + newSize;

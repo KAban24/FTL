@@ -1180,7 +1180,11 @@ constexpr void Fill(T* first, AlgoSize count, const T& value) {
     if constexpr (sizeof(T) == 1 && ftl::IsTriviallyCopyableV<T>) {
         if (!__builtin_is_constant_evaluated() && count > 0) {
             unsigned char fillByte = 0;
+#if defined(__GNUC__) || defined(__clang__)
             __builtin_memcpy(&fillByte, &value, 1);
+#else
+            fillByte = *reinterpret_cast<const unsigned char*>(&value);
+#endif
             ftl::mem::Fill(first, fillByte, count);
             return;
         }
