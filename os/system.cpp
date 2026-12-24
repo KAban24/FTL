@@ -181,7 +181,9 @@ Result<OsString> WindowsVersionString() noexcept {
     if (proc == nullptr) {
         return Result<OsString>(Error::IoError);
     }
-    const RtlGetVersionFn getVersion = reinterpret_cast<RtlGetVersionFn>(proc);
+    RtlGetVersionFn getVersion = nullptr;
+    void* rawProc = reinterpret_cast<void*>(proc);
+    __builtin_memcpy(&getVersion, &rawProc, sizeof(getVersion));
     OSVERSIONINFOW version{};
     version.dwOSVersionInfoSize = sizeof(version);
     if (getVersion(&version) != 0) {

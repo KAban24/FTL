@@ -537,7 +537,7 @@ Uint64 BackendGranularity() noexcept {
     _ReadWriteBarrier();
 #else
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
-#endif;
+#endif
 #endif
 }
 
@@ -1817,7 +1817,7 @@ void Yield() noexcept {
     _ReadWriteBarrier();
 #else
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
-#endif;
+#endif
 #endif
 }
 
@@ -1987,6 +1987,7 @@ NativeStatus FutexWait(Uint32* address, Uint32 expected,
 #if FTL_NT_LINUX
     return linux_sys::FutexWait(address, expected, timeout, isPrivate);
 #elif FTL_NT_WIN32
+    (void)isPrivate;
     bool infinite = timeout == nullptr;
     Uint64 timeoutNanoseconds = 0;
     if (!infinite) {
