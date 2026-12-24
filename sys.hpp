@@ -204,7 +204,7 @@ inline constexpr int EDEADLOCK = ftl::sys::EDEADLK;
 inline constexpr int EDQUOT = 122;
 inline constexpr int EOWNERDEAD = 130;
 inline constexpr int ENOTRECOVERABLE = 131;
-#else
+#elif !defined(_WIN32)
 inline constexpr int EPERM = 1;
 inline constexpr int ENOENT = 2;
 inline constexpr int ESRCH = 3;

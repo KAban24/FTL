@@ -1760,6 +1760,8 @@ Error FileSystem::Unlink(const char* path) const noexcept {
     return Ops_.unlink(Ops_.Backend, path);
 }
 
+#pragma push_macro("RemoveDirectory")
+#undef RemoveDirectory
 Error FileSystem::RemoveDirectory(const char* path) const noexcept {
     if (path == nullptr) {
         return Error::InvalidArgument;
@@ -1769,6 +1771,7 @@ Error FileSystem::RemoveDirectory(const char* path) const noexcept {
     }
     return Ops_.rmdir(Ops_.Backend, path);
 }
+#pragma pop_macro("RemoveDirectory")
 
 Error FileSystem::Rename(const char* from, const char* to) const noexcept {
     if (from == nullptr || to == nullptr) {

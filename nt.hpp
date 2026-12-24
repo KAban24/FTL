@@ -1164,7 +1164,10 @@ using ThreadId = Uint64;
 ///
 /// Linux использует сырой `sched_yield`, POSIX — `sched_yield`, Win32 —
 /// `SwitchToThread`, неподдерживаемые цели выполняют барьер компилятора.
+#pragma push_macro("Yield")
+#undef Yield
 void Yield() noexcept;
+#pragma pop_macro("Yield")
 
 /// @brief Sleep for at least `nanoseconds` nanoseconds.
 /// @brief Спать не менее `nanoseconds` наносекунд.
