@@ -726,6 +726,12 @@ CMake targets: **`ftl_core`** (pure release core, no SF defines/sources) and **`
 
 ---
 
+## v0.6.0-beta updates
+
+- Fixed Windows/MinGW/MSVC compile issues: added `_WIN32` `ftl::sys::Errno()` in `sys.hpp`, guarded `Yield` and `RemoveDirectory` macro collisions, added `<stdio.h>` for `SEEK_*` in `filesystem.cpp`, and replaced raw `FARPROC` function casts with `memcpy` in `os/system.cpp` and `nt.cpp`.
+- Expanded `camelCase` naming across `array.hpp`, `span.hpp`, `vector.hpp`, and `allocator.hpp`, plus ASan region poison/unpoison macros (`FTL_ALLOC_POISON`/`FTL_ALLOC_UNPOISON`).
+- Added declarative facades: `core/net_facade.hpp`, `mt_facade.hpp`, `osdev/net.hpp`, `osdev/commands.hpp`, and driver-bound `osdev/net_facade.hpp`.
+
 ## Status and limitations
 
 Beta v0.6.0-beta (**FreellFTL** — Free Low-Level Freestanding Template Library). Verified on Linux x86-64 usermode with GCC 16.2 and Clang 23.1; CI runs GCC/Clang Debug/Release, sanitizers, audits, and SIMD matrices.
