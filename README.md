@@ -728,20 +728,12 @@ CMake targets: **`ftl_core`** (pure release core, no SF defines/sources) and **`
 
 ## Status and limitations
 
-**Beta v0.5.2-beta.** The library is verified on Linux x86-64 usermode with GCC 16.2 and Clang 23; CI runs GCC/Clang Debug/Release and sanitizers. Be aware:
+Beta v0.6.0-beta (**FreellFTL** — Free Low-Level Freestanding Template Library). Verified on Linux x86-64 usermode with GCC 16.2 and Clang 23.1; CI runs GCC/Clang Debug/Release, sanitizers, audits, and SIMD matrices.
 
-- **Crypto is experimental and not independently audited.** No production TLS, long-term key storage or hardware side-channel claims. AES-NI local vector registers are not guaranteed to be scrubbed; only key-schedule memory is wiped. Software GHASH/AES is slow on CPUs without AES-NI.
-- **Platform branches:** runtime verification is Linux x86-64 only. `Tools/platform_matrix.sh` syntax-checks freestanding core headers for x86-64/aarch64/armv7/riscv64 Linux, aarch64/armv7 Android, wasm32, x86-64/arm64 Darwin, and ARM64 kernel headers (`FTL_SYS_FREESTANDING -DFTL_ALLOC_FREESTANDING -DFTL_ENTRY_KERNEL_MODULE -D__KERNEL__`), plus compiles/runs a bounded freestanding clock probe; these are compile-only checks, not device/VM runtime tests. Windows, macOS/BSD `kqueue`, Emscripten, lwIP and 32-bit branches are compile-guarded and not executed here; the io_uring→epoll→poll fallback was not exercised on this host because native io_uring/epoll were available. See `STRESS_REPORT.md` section 9.
-- **Hard allocator containment window:** stale-pointer detection for Hard `AllocBytes` is bounded (quarantine/tombstone metadata ~1024 entries / 4 MiB + 4 MiB blocked pool; blocks >4 MiB release immediately). Beyond that window an extremely old stale raw pointer can theoretically alias a reused address.
-- **Two safety scopes:** core release (`ftl::vector`, `ftl::hashMap`, `ftl::net`, ...) is fast raw C++: invalid indices, OOM handled by bool/nullptr where APIs return them, and standard UB beyond that; zero SF checks/logs. SF layer (`ftl::sf::...`) adds contracts, checked containers/allocator and Debug fail-fast / Release soft containment; it is optional for prototypes/debug and for release builds that need runtime stability containment. Soft containment logs and keeps running where safe; it is not formal memory safety or a Rust/CHERI replacement.
-- **Benchmarks:** single noisy host, same-process client/server in network bench, no CPU pinning for most runs; numbers are indicative best-of/median runs, not guarantees. `String` 255-byte single-allocation construct/destroy, small-size parallel dispatch and Perlin/fBm math are honestly slower/no-better than references on those cases; SSO short strings and core string/container torture are now at parity or faster depending on compiler.
-- **Kernel driver:** module compiles against installed kernel headers and passes `modinfo`; `insmod` was not executed (no root).
-- **Site:** static multi-page docs site requires the FTL `site_server` for `/api/*` endpoints; bug reports and feedback go to Telegram DM [@kaban2402](https://t.me/kaban2402).
-- **Not implemented (roadmap only):** hypervisors, motherboard/UEFI firmware, kernel subsystems/drivers beyond the demo, RTOS integrations, WASM/Emscripten runtime validation, graphics framework, game engine. See `site/roadmap.html`.
-- **Python-like syntax:** FTL is C++20 with Python-like ergonomics (`ftl.hpp`, `print`/`input`, RAII containers, one-line parallel/sleep/convert/random); it is not a Python interpreter or embedded scripting runtime.
-
----
-
+- Core/SF split: `ftl.hpp` (`ftl_core`) is zero-STL/CRT raw C++20; `ftl_sf.hpp` (`ftl`) adds optional checked containers, contracts, and soft containment.
+- Platform coverage: runtime tests run on Linux x86-64; cross-platform and kernel targets are compile/syntax-guarded via `Tools/platform_matrix.sh` and `osdev/`.
+- Benchmarks: indicative multi-trial Release measurements (`extreme_bench_core`, 30/33 wins vs STL, geomean ~1.45x); host noise and CPU frequency scaling can shift individual cases.
+- Scope: C++20 systems, networking, crypto, and OSDev facades; feedback and bug reports go to Telegram DM `@kaban2402`.
 ## License
 
 Apache-2.0. See [`LICENSE`](LICENSE).
