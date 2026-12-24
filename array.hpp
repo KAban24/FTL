@@ -36,8 +36,8 @@ public:
     static constexpr usize size() noexcept { return N; }
     static constexpr bool empty() noexcept { return false; }
 
-    T* data() noexcept { return data_; }
-    const T* data() const noexcept { return data_; }
+    T* data() noexcept { return storage; }
+    const T* data() const noexcept { return storage; }
 
     T& operator[](usize index) noexcept {
         if constexpr (kBoundsChecks) {
@@ -47,7 +47,7 @@ public:
                 return detail::OutOfBoundsSink<T>();
             }
         }
-        return data_[index];
+        return storage[index];
     }
 
     const T& operator[](usize index) const noexcept {
@@ -58,7 +58,7 @@ public:
                 return detail::OutOfBoundsConstSink<T>();
             }
         }
-        return data_[index];
+        return storage[index];
     }
 
     T* at(usize index) noexcept {
@@ -70,7 +70,7 @@ public:
                 "Проверь результат at() на nullptr; границы [0, N).");
             return nullptr;
         }
-        return data_ + index;
+        return storage + index;
     }
 
     const T* at(usize index) const noexcept {
@@ -82,7 +82,7 @@ public:
                 "Проверь результат at() на nullptr; границы [0, N).");
             return nullptr;
         }
-        return data_ + index;
+        return storage + index;
     }
 
     T& front() noexcept { return (*this)[0]; }
@@ -90,19 +90,19 @@ public:
     T& back() noexcept { return (*this)[N - 1]; }
     const T& back() const noexcept { return (*this)[N - 1]; }
 
-    T* begin() noexcept { return data_; }
-    const T* begin() const noexcept { return data_; }
-    T* end() noexcept { return data_ + N; }
-    const T* end() const noexcept { return data_ + N; }
+    T* begin() noexcept { return storage; }
+    const T* begin() const noexcept { return storage; }
+    T* end() noexcept { return storage + N; }
+    const T* end() const noexcept { return storage + N; }
 
     void fill(const T& value) noexcept {
         for (usize i = 0; i < N; ++i) {
-            data_[i] = value;
+            storage[i] = value;
         }
     }
 
 private:
-    T data_[N];
+    T storage[N];
 };
 template <typename T, usize N>
 struct IsSfContainer<Array<T, N>> : ftl::TrueType {};

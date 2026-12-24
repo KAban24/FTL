@@ -224,12 +224,12 @@ constexpr uint32_t kPageOps = 2000000u;
 constexpr uint32_t kNoPage = 0xFFFFFFFFu;
 
 void RunBitmapPageAllocFtl(RunResult& out) {
-    alignas(64) uint64_t freeWords[kPageWords];
+    alignas(128) uint64_t freeWords[kPageWords];
     for (uint32_t i = 0u; i < kPageWords; ++i) {
         freeWords[i] = ~uint64_t{0};
     }
     uint64_t freeSummary = ~uint64_t{0};
-    alignas(64) uint32_t live[kPageCount];
+    alignas(128) uint32_t live[kPageCount];
     uint32_t liveCount = 0u;
     Rng64 rng(0x50414745414C4C4FULL);
     uint64_t checksum = kChecksumSeed;
@@ -293,12 +293,12 @@ void RunBitmapPageAllocFtl(RunResult& out) {
 }
 
 void RunBitmapPageAllocStl(RunResult& out) {
-    alignas(64) std::array<uint64_t, kPageWords> freeWords{};
+    alignas(128) std::array<uint64_t, kPageWords> freeWords{};
     for (uint32_t i = 0u; i < kPageWords; ++i) {
         freeWords[i] = ~uint64_t{0};
     }
     uint64_t freeSummary = ~uint64_t{0};
-    alignas(64) uint32_t live[kPageCount];
+    alignas(128) uint32_t live[kPageCount];
     uint32_t liveCount = 0u;
     Rng64 rng(0x50414745414C4C4FULL);
     uint64_t checksum = kChecksumSeed;
@@ -641,18 +641,18 @@ inline IrqMsg MakeIrqMsg(uint64_t seq) noexcept {
     return msg;
 }
 
-struct FtlIrqRing {
-    IrqMsg slots[kIrqCapacity];
-    alignas(64) ftl::Atomic<uint32_t> head;
-    alignas(64) ftl::Atomic<uint32_t> tail;
+struct alignas(128) FtlIrqRing {
+    alignas(128) IrqMsg slots[kIrqCapacity];
+    alignas(128) ftl::Atomic<uint32_t> head;
+    alignas(128) ftl::Atomic<uint32_t> tail;
 
     FtlIrqRing() noexcept : head(0u), tail(0u) {}
 };
 
 struct StlIrqRing {
     std::array<IrqMsg, kIrqCapacity> slots;
-    alignas(64) std::atomic<uint32_t> head{0u};
-    alignas(64) std::atomic<uint32_t> tail{0u};
+    alignas(128) std::atomic<uint32_t> head{0u};
+    alignas(128) std::atomic<uint32_t> tail{0u};
 };
 
 void RunIrqSafeLogFtl(RunResult& out) {

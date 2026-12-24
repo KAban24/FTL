@@ -57,10 +57,10 @@ public:
     }
 
     Vector(Vector&& other) noexcept
-        : data_(other.data_), size_(other.size_), capacity_(other.capacity_) {
-        other.data_ = nullptr;
-        other.size_ = 0;
-        other.capacity_ = 0;
+        : dataPtr(other.dataPtr), elementCount(other.elementCount), capacityCount(other.capacityCount) {
+        other.dataPtr = nullptr;
+        other.elementCount = 0;
+        other.capacityCount = 0;
         FTL_SF_DEBUG_TAKE(other);
     }
 
@@ -91,12 +91,12 @@ public:
             return *this;
         }
         Release();
-        data_ = other.data_;
-        size_ = other.size_;
-        capacity_ = other.capacity_;
-        other.data_ = nullptr;
-        other.size_ = 0;
-        other.capacity_ = 0;
+        dataPtr = other.dataPtr;
+        elementCount = other.elementCount;
+        capacityCount = other.capacityCount;
+        other.dataPtr = nullptr;
+        other.elementCount = 0;
+        other.capacityCount = 0;
         FTL_SF_DEBUG_TAKE(other);
         FTL_SF_DEBUG_CLAIM();
         return *this;
@@ -106,22 +106,22 @@ public:
     void DebugDetachOwner() noexcept { FTL_SF_DEBUG_FORGET(); }
 #endif
 
-    usize size() const noexcept { DebugTouch("size"); return size_; }
-    usize capacity() const noexcept { DebugTouch("capacity"); return capacity_; }
-    bool empty() const noexcept { DebugTouch("empty"); return size_ == 0; }
+    usize size() const noexcept { DebugTouch("size"); return elementCount; }
+    usize capacity() const noexcept { DebugTouch("capacity"); return capacityCount; }
+    bool empty() const noexcept { DebugTouch("empty"); return elementCount == 0; }
 
-    T* data() noexcept { DebugTouch("data"); return data_; }
-    const T* data() const noexcept { DebugTouch("data"); return data_; }
+    T* data() noexcept { DebugTouch("data"); return dataPtr; }
+    const T* data() const noexcept { DebugTouch("data"); return dataPtr; }
 
     void clear() noexcept {
         DebugTouch("clear");
-        DestroyRange(0, size_);
-        size_ = 0;
+        DestroyRange(0, elementCount);
+        elementCount = 0;
     }
 
     bool reserve(usize newCapacity) noexcept {
         DebugTouch("reserve");
-        if (newCapacity <= capacity_) {
+        if (newCapacity <= capacityCount) {
             return true;
         }
         if (newCapacity > kInvalidIndex / sizeof(T)) {
@@ -134,56 +134,56 @@ public:
         if (newData == nullptr) {
             return false;
         }
-        for (usize i = 0; i < size_; ++i) {
+        for (usize i = 0; i < elementCount; ++i) {
             ::new (ftl::Place, static_cast<void*>(newData + i))
-                T(ftl::Move(data_[i]));
+                T(ftl::Move(dataPtr[i]));
         }
-        DestroyRange(0, size_);
-        if (data_ != nullptr) {
-            detail::PoisonMemory(data_, capacity_ * sizeof(T));
-            FreeArray(data_);
+        DestroyRange(0, elementCount);
+        if (dataPtr != nullptr) {
+            detail::PoisonMemory(dataPtr, capacityCount * sizeof(T));
+            FreeArray(dataPtr);
         }
-        data_ = newData;
-        capacity_ = newCapacity;
+        dataPtr = newData;
+        capacityCount = newCapacity;
         return true;
     }
 
     bool push_back(const T& value) noexcept {
         DebugTouch("push_back");
-        if (size_ == capacity_) {
+        if (elementCount == capacityCount) {
             T temporary(value);
             if (!GrowForOne()) {
                 return false;
             }
-            ::new (ftl::Place, static_cast<void*>(data_ + size_)) T(ftl::Move(temporary));
-            ++size_;
+            ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount)) T(ftl::Move(temporary));
+            ++elementCount;
             return true;
         }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_)) T(value);
-        ++size_;
+        ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount)) T(value);
+        ++elementCount;
         return true;
     }
 
     bool push_back(T&& value) noexcept {
         DebugTouch("push_back");
-        if (size_ == capacity_) {
+        if (elementCount == capacityCount) {
             T temporary(ftl::Move(value));
             if (!GrowForOne()) {
                 return false;
             }
-            ::new (ftl::Place, static_cast<void*>(data_ + size_)) T(ftl::Move(temporary));
-            ++size_;
+            ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount)) T(ftl::Move(temporary));
+            ++elementCount;
             return true;
         }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_)) T(ftl::Move(value));
-        ++size_;
+        ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount)) T(ftl::Move(value));
+        ++elementCount;
         return true;
     }
 
     template <typename... Args>
     bool emplace_back(Args&&... args) noexcept {
         DebugTouch("emplace_back");
-        if (size_ == capacity_) {
+        if (elementCount == capacityCount) {
             // Build the element before moving old storage so self-references
             // in args remain valid across reallocation.
             // Создаём элемент до переноса старого хранилища, чтобы ссылки на
@@ -195,41 +195,41 @@ public:
                 staged->~T();
                 return false;
             }
-            ::new (ftl::Place, static_cast<void*>(data_ + size_)) T(ftl::Move(*staged));
+            ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount)) T(ftl::Move(*staged));
             staged->~T();
-            ++size_;
+            ++elementCount;
             return true;
         }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_))
+        ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount))
             T(ftl::Forward<Args>(args)...);
-        ++size_;
+        ++elementCount;
         return true;
     }
 
     bool pop_back() noexcept {
         DebugTouch("pop_back");
-        if (size_ == 0) {
+        if (elementCount == 0) {
             return false;
         }
-        DestroyAt(size_ - 1);
-        --size_;
+        DestroyAt(elementCount - 1);
+        --elementCount;
         return true;
     }
 
     bool resize(usize newSize) noexcept {
         DebugTouch("resize");
-        if (newSize < size_) {
-            DestroyRange(newSize, size_);
-            size_ = newSize;
+        if (newSize < elementCount) {
+            DestroyRange(newSize, elementCount);
+            elementCount = newSize;
             return true;
         }
-        if (newSize > size_) {
+        if (newSize > elementCount) {
             if (!reserve(newSize)) {
                 return false;
             }
-            for (usize i = size_; i < newSize; ++i) {
-                ::new (ftl::Place, static_cast<void*>(data_ + i)) T();
-                ++size_;
+            for (usize i = elementCount; i < newSize; ++i) {
+                ::new (ftl::Place, static_cast<void*>(dataPtr + i)) T();
+                ++elementCount;
             }
         }
         return true;
@@ -237,19 +237,19 @@ public:
 
     bool resize(usize newSize, const T& value) noexcept {
         DebugTouch("resize");
-        if (newSize < size_) {
-            DestroyRange(newSize, size_);
-            size_ = newSize;
+        if (newSize < elementCount) {
+            DestroyRange(newSize, elementCount);
+            elementCount = newSize;
             return true;
         }
-        if (newSize > size_) {
+        if (newSize > elementCount) {
             T temporary(value);
             if (!reserve(newSize)) {
                 return false;
             }
-            for (usize i = size_; i < newSize; ++i) {
-                ::new (ftl::Place, static_cast<void*>(data_ + i)) T(temporary);
-                ++size_;
+            for (usize i = elementCount; i < newSize; ++i) {
+                ::new (ftl::Place, static_cast<void*>(dataPtr + i)) T(temporary);
+                ++elementCount;
             }
         }
         return true;
@@ -257,7 +257,7 @@ public:
 
     bool insert(usize index, const T& value) noexcept {
         DebugTouch("insert");
-        if (index > size_) {
+        if (index > elementCount) {
             FTL_SF_DETAIL_REPORT_OUT_OF_RANGE("CONT-04", "insert index <= size()",
                 "Vector insert index out of range.",
                 "Индекс insert у Vector вне диапазона.",
@@ -271,7 +271,7 @@ public:
 
     bool insert(usize index, T&& value) noexcept {
         DebugTouch("insert");
-        if (index > size_) {
+        if (index > elementCount) {
             FTL_SF_DETAIL_REPORT_OUT_OF_RANGE("CONT-04", "insert index <= size()",
                 "Vector insert index out of range.",
                 "Индекс insert у Vector вне диапазона.",
@@ -285,7 +285,7 @@ public:
 
     bool erase(usize index) noexcept {
         DebugTouch("erase");
-        if (index >= size_) {
+        if (index >= elementCount) {
             FTL_SF_DETAIL_REPORT_OUT_OF_RANGE("CONT-05", "erase index < size()",
                 "Vector erase index out of range.",
                 "Индекс erase у Vector вне диапазона.",
@@ -293,41 +293,41 @@ public:
                 "Проверь индекс erase относительно size() перед удалением.");
             return false;
         }
-        for (usize i = index; i + 1 < size_; ++i) {
-            data_[i] = ftl::Move(data_[i + 1]);
+        for (usize i = index; i + 1 < elementCount; ++i) {
+            dataPtr[i] = ftl::Move(dataPtr[i + 1]);
         }
-        DestroyAt(size_ - 1);
-        --size_;
+        DestroyAt(elementCount - 1);
+        --elementCount;
         return true;
     }
 
     T& operator[](usize index) noexcept {
         DebugTouch("operator[]");
         if constexpr (kBoundsChecks) {
-            if (index >= size_) {
+            if (index >= elementCount) {
                 FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-06",
                     "Vector index out of range.", "Индекс Vector вне диапазона.");
                 return detail::OutOfBoundsSink<T>();
             }
         }
-        return data_[index];
+        return dataPtr[index];
     }
 
     const T& operator[](usize index) const noexcept {
         DebugTouch("operator[]");
         if constexpr (kBoundsChecks) {
-            if (index >= size_) {
+            if (index >= elementCount) {
                 FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-06R",
                     "Vector index out of range.", "Индекс Vector вне диапазона.");
                 return detail::OutOfBoundsConstSink<T>();
             }
         }
-        return data_[index];
+        return dataPtr[index];
     }
 
     T* at(usize index) noexcept {
         DebugTouch("at");
-        if (index >= size_) {
+        if (index >= elementCount) {
             FTL_SF_DETAIL_REPORT_OUT_OF_RANGE("CONT-07", "at() bounds",
                 "Vector index out of range; returning nullptr.",
                 "Индекс Vector вне диапазона; возвращён nullptr.",
@@ -335,12 +335,12 @@ public:
                 "Проверь результат at() на nullptr; границы [0, size()).");
             return nullptr;
         }
-        return data_ + index;
+        return dataPtr + index;
     }
 
     const T* at(usize index) const noexcept {
         DebugTouch("at");
-        if (index >= size_) {
+        if (index >= elementCount) {
             FTL_SF_DETAIL_REPORT_OUT_OF_RANGE("CONT-07", "at() bounds",
                 "Vector index out of range; returning nullptr.",
                 "Индекс Vector вне диапазона; возвращён nullptr.",
@@ -348,42 +348,42 @@ public:
                 "Проверь результат at() на nullptr; границы [0, size()).");
             return nullptr;
         }
-        return data_ + index;
+        return dataPtr + index;
     }
 
     T& front() noexcept { return (*this)[0]; }
     const T& front() const noexcept { return (*this)[0]; }
-    T& back() noexcept { return (*this)[size_ - 1]; }
-    const T& back() const noexcept { return (*this)[size_ - 1]; }
+    T& back() noexcept { return (*this)[elementCount - 1]; }
+    const T& back() const noexcept { return (*this)[elementCount - 1]; }
 
-    T* begin() noexcept { DebugTouch("begin"); return data_; }
-    const T* begin() const noexcept { DebugTouch("begin"); return data_; }
-    T* end() noexcept { DebugTouch("end"); return size_ == 0 ? data_ : data_ + size_; }
-    const T* end() const noexcept { DebugTouch("end"); return size_ == 0 ? data_ : data_ + size_; }
+    T* begin() noexcept { DebugTouch("begin"); return dataPtr; }
+    const T* begin() const noexcept { DebugTouch("begin"); return dataPtr; }
+    T* end() noexcept { DebugTouch("end"); return elementCount == 0 ? dataPtr : dataPtr + elementCount; }
+    const T* end() const noexcept { DebugTouch("end"); return elementCount == 0 ? dataPtr : dataPtr + elementCount; }
 
     bool Validate() const noexcept {
         DebugTouch("Validate");
-        if (size_ > capacity_) {
+        if (elementCount > capacityCount) {
             return false;
         }
-        if (capacity_ != 0 && data_ == nullptr) {
+        if (capacityCount != 0 && dataPtr == nullptr) {
             return false;
         }
-        return data_ != nullptr || size_ == 0;
+        return dataPtr != nullptr || elementCount == 0;
     }
 
     void swap(Vector& other) noexcept {
         DebugTouch("swap");
         other.DebugTouch("swap");
-        T* temporaryData = data_;
-        data_ = other.data_;
-        other.data_ = temporaryData;
-        usize temporary = size_;
-        size_ = other.size_;
-        other.size_ = temporary;
-        temporary = capacity_;
-        capacity_ = other.capacity_;
-        other.capacity_ = temporary;
+        T* temporaryData = dataPtr;
+        dataPtr = other.dataPtr;
+        other.dataPtr = temporaryData;
+        usize temporary = elementCount;
+        elementCount = other.elementCount;
+        other.elementCount = temporary;
+        temporary = capacityCount;
+        capacityCount = other.capacityCount;
+        other.capacityCount = temporary;
         FTL_SF_DEBUG_SWAP(other);
     }
 
@@ -393,60 +393,60 @@ private:
     }
 
     bool InsertStaged(usize index, T&& temporary) noexcept {
-        if (size_ == capacity_ && !GrowForOne()) {
+        if (elementCount == capacityCount && !GrowForOne()) {
             return false;
         }
-        if (index == size_) {
-            ::new (ftl::Place, static_cast<void*>(data_ + size_))
+        if (index == elementCount) {
+            ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount))
                 T(ftl::Move(temporary));
-            ++size_;
+            ++elementCount;
             return true;
         }
-        ::new (ftl::Place, static_cast<void*>(data_ + size_))
-            T(ftl::Move(data_[size_ - 1]));
-        for (usize i = size_ - 1; i > index; --i) {
-            data_[i] = ftl::Move(data_[i - 1]);
+        ::new (ftl::Place, static_cast<void*>(dataPtr + elementCount))
+            T(ftl::Move(dataPtr[elementCount - 1]));
+        for (usize i = elementCount - 1; i > index; --i) {
+            dataPtr[i] = ftl::Move(dataPtr[i - 1]);
         }
-        data_[index] = ftl::Move(temporary);
-        ++size_;
+        dataPtr[index] = ftl::Move(temporary);
+        ++elementCount;
         return true;
     }
 
     bool CopyFrom(const Vector& other) noexcept {
         clear();
-        if (other.size_ == 0) {
+        if (other.elementCount == 0) {
             return true;
         }
-        if (capacity_ < other.size_ && !reserve(other.size_)) {
+        if (capacityCount < other.elementCount && !reserve(other.elementCount)) {
             return false;
         }
-        for (usize i = 0; i < other.size_; ++i) {
-            ::new (ftl::Place, static_cast<void*>(data_ + i)) T(other.data_[i]);
-            ++size_;
+        for (usize i = 0; i < other.elementCount; ++i) {
+            ::new (ftl::Place, static_cast<void*>(dataPtr + i)) T(other.dataPtr[i]);
+            ++elementCount;
         }
         return true;
     }
 
     bool GrowForOne() noexcept {
         usize newCapacity = 4;
-        if (capacity_ != 0) {
-            if (capacity_ > kInvalidIndex / 2) {
+        if (capacityCount != 0) {
+            if (capacityCount > kInvalidIndex / 2) {
                 FTL_SF_DETAIL_REPORT_OVERFLOW("CONT-08",
                     "Vector growth capacity overflow.",
                     "Переполнение ёмкости при росте Vector.");
                 return false;
             }
-            newCapacity = capacity_ * 2;
+            newCapacity = capacityCount * 2;
         }
-        if (newCapacity <= size_) {
-            newCapacity = size_ + 1;
+        if (newCapacity <= elementCount) {
+            newCapacity = elementCount + 1;
         }
         return reserve(newCapacity);
     }
 
     void DestroyAt(usize index) noexcept {
-        data_[index].~T();
-        detail::PoisonMemory(data_ + index, sizeof(T));
+        dataPtr[index].~T();
+        detail::PoisonMemory(dataPtr + index, sizeof(T));
     }
 
     void DestroyRange(usize beginIndex, usize endIndex) noexcept {
@@ -456,19 +456,19 @@ private:
     }
 
     void Release() noexcept {
-        DestroyRange(0, size_);
-        size_ = 0;
-        if (data_ != nullptr) {
-            detail::PoisonMemory(data_, capacity_ * sizeof(T));
-            FreeArray(data_);
+        DestroyRange(0, elementCount);
+        elementCount = 0;
+        if (dataPtr != nullptr) {
+            detail::PoisonMemory(dataPtr, capacityCount * sizeof(T));
+            FreeArray(dataPtr);
         }
-        data_ = nullptr;
-        capacity_ = 0;
+        dataPtr = nullptr;
+        capacityCount = 0;
     }
 
-    T* data_ = nullptr;
-    usize size_ = 0;
-    usize capacity_ = 0;
+    T* dataPtr = nullptr;
+    usize elementCount = 0;
+    usize capacityCount = 0;
     FTL_SF_DEBUG_OWNER_FIELD
 };
 
@@ -503,13 +503,13 @@ public:
 
     Vector() noexcept {
 #ifndef NDEBUG
-        data_.DebugDetachOwner();
+        storage.DebugDetachOwner();
 #endif
     }
 
-    explicit Vector(usize initialCapacity) noexcept : data_(initialCapacity) {
+    explicit Vector(usize initialCapacity) noexcept : storage(initialCapacity) {
 #ifndef NDEBUG
-        data_.DebugDetachOwner();
+        storage.DebugDetachOwner();
 #endif
     }
 
@@ -520,16 +520,16 @@ public:
 
     bool push_back(const T& value) noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        const bool ok = data_.push_back(value);
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        const bool ok = storage.push_back(value);
         CheckInvariant();
         return ok;
     }
 
     bool push_back(T&& value) noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        const bool ok = data_.push_back(ftl::Move(value));
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        const bool ok = storage.push_back(ftl::Move(value));
         CheckInvariant();
         return ok;
     }
@@ -537,61 +537,61 @@ public:
     template <typename... Args>
     bool emplace_back(Args&&... args) noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        const bool ok = data_.emplace_back(ftl::Forward<Args>(args)...);
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        const bool ok = storage.emplace_back(ftl::Forward<Args>(args)...);
         CheckInvariant();
         return ok;
     }
 
     bool pop_back() noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        const bool ok = data_.pop_back();
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        const bool ok = storage.pop_back();
         CheckInvariant();
         return ok;
     }
 
     usize size() const noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        return data_.size();
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        return storage.size();
     }
 
     usize capacity() const noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        return data_.capacity();
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        return storage.capacity();
     }
 
     bool empty() const noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        return data_.empty();
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        return storage.empty();
     }
 
     void clear() noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        data_.clear();
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        storage.clear();
     }
 
     bool reserve(usize capacity) noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
-        return data_.reserve(capacity);
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
+        return storage.reserve(capacity);
     }
 
     template <typename Fn>
     decltype(auto) WithLock(Fn&& fn) noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
         return ftl::Forward<Fn>(fn)(data_);
     }
 
     template <typename Fn>
     decltype(auto) WithLock(Fn&& fn) const noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
         return ftl::Forward<Fn>(fn)(data_);
     }
 
@@ -608,10 +608,10 @@ public:
     template <typename Fn>
     bool TryWithLock(Fn&& fn) noexcept {
         FTL_SF_DEBUG_BYPASS();
-        if (!mutex_.try_lock()) {
+        if (!mutex.try_lock()) {
             return false;
         }
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_,
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex,
                                                     ::ftl::mt::adopt_lock);
         ftl::Forward<Fn>(fn)(data_);
         return true;
@@ -621,7 +621,7 @@ public:
     // Возвращает согласованную копию под блокировкой; при OOM результат пуст.
     ::ftl::sf::Vector<T> Snapshot() const noexcept {
         FTL_SF_DEBUG_BYPASS();
-        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex_);
+        ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
         CheckInvariant();
         ::ftl::sf::Vector<T> snapshot = data_;
 #ifndef NDEBUG
@@ -633,13 +633,13 @@ public:
 private:
     void CheckInvariant() const noexcept {
         if constexpr (::ftl::sf::kConcurrentChecks && ::ftl::sf::kInvariantChecks) {
-            if (!data_.Validate()) {
+            if (!storage.Validate()) {
                 ::ftl::sf::contract::HandleFailure(
                     ::ftl::sf::contract::MakeFailure(
                         FTL_CONTRACT_FILE, FTL_CONTRACT_LINE,
                         FTL_CONTRACT_COLUMN,
                         ::ftl::sf::contract::Kind::Invariant, "CONT-MT-101",
-                        "data_.Validate()",
+                        "storage.Validate()",
                         "ftl::sf::mt::Vector invariant check failed; container metadata is corrupted.",
                         "Проверка инвариантов ftl::sf::mt::Vector не прошла; метаданные контейнера повреждены.",
                         "Run with Hard safety level and sanitizers; check for concurrent direct access.",
@@ -647,8 +647,8 @@ private:
             }
         }
     }
-    mutable ::ftl::mt::Mutex mutex_;
-    ::ftl::sf::Vector<T> data_;
+    mutable ::ftl::mt::Mutex mutex;
+    ::ftl::sf::Vector<T> storage;
 };
 } // namespace mt
 

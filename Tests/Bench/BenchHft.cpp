@@ -942,49 +942,69 @@ public:
     size_t TryPushBatch(const uint64_t* values, size_t count,
                         size_t maxBatch) noexcept {
         const uint64_t tail = tail_.Load(ftl::MemoryOrder::Relaxed);
-        const uint64_t head = head_.Load(ftl::MemoryOrder::Acquire);
-        const uint64_t used = (tail - head) & kRingMask;
+        if (cachedHead_ == tail) {
+            cachedHead_ = head_.Load(ftl::MemoryOrder::Acquire);
+        }
+        const uint64_t used = (tail - cachedHead_) & kRingMask;
         const uint64_t freeSlots =
             static_cast<uint64_t>(kRingCapacity - 1u) - used;
         if (freeSlots == 0u) {
+            cachedHead_ = head_.Load(ftl::MemoryOrder::Acquire);
             return 0u;
         }
         size_t pushCount = count < maxBatch ? count : maxBatch;
         if (static_cast<uint64_t>(pushCount) > freeSlots) {
             pushCount = static_cast<size_t>(freeSlots);
         }
-        uint64_t position = tail;
-        for (size_t i = 0u; i < pushCount; ++i) {
-            slots_[static_cast<size_t>(position & kRingMask)] = values[i];
-            position = (position + 1u) & kRingMask;
+        const size_t tailIdx = static_cast<size_t>(tail & kRingMask);
+        const size_t firstChunk = pushCount < (kRingCapacity - tailIdx)
+            ? pushCount
+            : (kRingCapacity - tailIdx);
+        __builtin_memcpy(slots_ + tailIdx, values, firstChunk * sizeof(uint64_t));
+        if (pushCount > firstChunk) {
+            __builtin_memcpy(slots_, values + firstChunk, (pushCount - firstChunk) * sizeof(uint64_t));
         }
+        const uint64_t position = (tail + pushCount) & kRingMask;
         tail_.Store(position, ftl::MemoryOrder::Release);
         return pushCount;
     }
 
     size_t TryPopBatch(uint64_t* out, size_t maxBatch) noexcept {
         const uint64_t head = head_.Load(ftl::MemoryOrder::Relaxed);
-        const uint64_t tail = tail_.Load(ftl::MemoryOrder::Acquire);
-        uint64_t available = (tail - head) & kRingMask;
+        if (cachedTail_ == head) {
+            cachedTail_ = tail_.Load(ftl::MemoryOrder::Acquire);
+        }
+        uint64_t available = (cachedTail_ - head) & kRingMask;
         if (available == 0u) {
-            return 0u;
+            cachedTail_ = tail_.Load(ftl::MemoryOrder::Acquire);
+            available = (cachedTail_ - head) & kRingMask;
+            if (available == 0u) {
+                return 0u;
+            }
         }
         if (available > maxBatch) {
             available = maxBatch;
         }
-        uint64_t position = head;
-        for (uint64_t i = 0u; i < available; ++i) {
-            out[i] = slots_[static_cast<size_t>(position & kRingMask)];
-            position = (position + 1u) & kRingMask;
+        const size_t popCount = static_cast<size_t>(available);
+        const size_t headIdx = static_cast<size_t>(head & kRingMask);
+        const size_t firstChunk = popCount < (kRingCapacity - headIdx)
+            ? popCount
+            : (kRingCapacity - headIdx);
+        __builtin_memcpy(out, slots_ + headIdx, firstChunk * sizeof(uint64_t));
+        if (popCount > firstChunk) {
+            __builtin_memcpy(out + firstChunk, slots_, (popCount - firstChunk) * sizeof(uint64_t));
         }
+        const uint64_t position = (head + popCount) & kRingMask;
         head_.Store(position, ftl::MemoryOrder::Release);
-        return static_cast<size_t>(available);
+        return popCount;
     }
 
 private:
-    alignas(64) ftl::Atomic<uint64_t> head_{0u};
-    alignas(64) ftl::Atomic<uint64_t> tail_{0u};
-    alignas(64) uint64_t slots_[kRingCapacity]{};
+    alignas(128) ftl::Atomic<uint64_t> head_{0u};
+    uint64_t cachedTail_{0u};
+    alignas(128) ftl::Atomic<uint64_t> tail_{0u};
+    uint64_t cachedHead_{0u};
+    alignas(128) uint64_t slots_[kRingCapacity]{};
 };
 
 class FtlMpscRing {
@@ -1042,8 +1062,8 @@ private:
         uint64_t data = 0u;
     };
 
-    alignas(64) ftl::Atomic<uint64_t> enqueuePos_{0u};
-    alignas(64) ftl::Atomic<uint64_t> dequeuePos_{0u};
+    alignas(128) ftl::Atomic<uint64_t> enqueuePos_{0u};
+    alignas(128) ftl::Atomic<uint64_t> dequeuePos_{0u};
     alignas(64) Cell cells_[kRingCapacity];
 };
 

@@ -24,16 +24,16 @@ public:
     using Iterator = T*;
     using ConstIterator = const T*;
 
-    constexpr Span() noexcept : data_(nullptr), size_(0) {}
-    constexpr Span(T* data, usize size) noexcept : data_(data), size_(size) {}
+    constexpr Span() noexcept : dataPtr(nullptr), elementCount(0) {}
+    constexpr Span(T* data, usize size) noexcept : dataPtr(data), elementCount(size) {}
 
-    constexpr T* data() const noexcept { return data_; }
-    constexpr usize size() const noexcept { return size_; }
-    constexpr bool empty() const noexcept { return size_ == 0; }
+    constexpr T* data() const noexcept { return dataPtr; }
+    constexpr usize size() const noexcept { return elementCount; }
+    constexpr bool empty() const noexcept { return elementCount == 0; }
 
     T& operator[](usize index) const noexcept {
         if constexpr (kBoundsChecks) {
-            if (index >= size_) {
+            if (index >= elementCount) {
                 if constexpr (ftl::IsSameV<T, typename ftl::RemoveConst<T>::type>) {
                     FTL_SF_DETAIL_BOUNDS_FAILURE("CONT-35",
                         "Span index out of range.", "Индекс Span вне диапазона.");
@@ -45,11 +45,11 @@ public:
                 }
             }
         }
-        return data_[index];
+        return dataPtr[index];
     }
 
     T* at(usize index) const noexcept {
-        if (index >= size_) {
+        if (index >= elementCount) {
             FTL_SF_DETAIL_REPORT_OUT_OF_RANGE("CONT-36", "at() bounds",
                 "Span index out of range; returning nullptr.",
                 "Индекс Span вне диапазона; возвращён nullptr.",
@@ -57,32 +57,32 @@ public:
                 "Проверь результат at() на nullptr; границы [0, size()).");
             return nullptr;
         }
-        return data_ + index;
+        return dataPtr + index;
     }
 
     T& front() const noexcept { return (*this)[0]; }
-    T& back() const noexcept { return (*this)[size_ - 1]; }
+    T& back() const noexcept { return (*this)[elementCount - 1]; }
 
-    T* begin() const noexcept { return data_; }
+    T* begin() const noexcept { return dataPtr; }
     T* end() const noexcept {
-        return size_ == 0 ? data_ : data_ + size_;
+        return elementCount == 0 ? dataPtr : dataPtr + elementCount;
     }
 
     Span<T> subspan(usize offset, usize count = kInvalidIndex) const noexcept {
-        if (offset > size_) {
+        if (offset > elementCount) {
             return Span<T>();
         }
-        const usize available = size_ - offset;
+        const usize available = elementCount - offset;
         const usize actual = count < available ? count : available;
         if (actual == 0) {
             return Span<T>();
         }
-        return Span<T>(data_ + offset, actual);
+        return Span<T>(dataPtr + offset, actual);
     }
 
 private:
-    T* data_;
-    usize size_;
+    T* dataPtr;
+    usize elementCount;
 };
 
 template <typename T>

@@ -1,3 +1,5 @@
+FreellFTL — Free Low-Level Freestanding Template Library (v0.6.0)
+
 # FTL — Freestanding Template Library
 
 [![CI](https://github.com/KAban24/FTL/actions/workflows/ci.yml/badge.svg)](https://github.com/KAban24/FTL/actions/workflows/ci.yml)

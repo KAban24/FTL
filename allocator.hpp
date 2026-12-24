@@ -1,5 +1,23 @@
 #pragma once
 
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define FTL_ALLOC_ASAN_ACTIVE 1
+#  endif
+#elif defined(__SANITIZE_ADDRESS__)
+#  define FTL_ALLOC_ASAN_ACTIVE 1
+#endif
+
+#if defined(FTL_ALLOC_ASAN_ACTIVE)
+extern "C" void __asan_poison_memory_region(const void volatile* addr, unsigned long size);
+extern "C" void __asan_unpoison_memory_region(const void volatile* addr, unsigned long size);
+#  define FTL_ALLOC_POISON(addr, size) do { if ((addr) && (size) > 0) __asan_poison_memory_region((addr), (unsigned long)(size)); } while (0)
+#  define FTL_ALLOC_UNPOISON(addr, size) do { if ((addr) && (size) > 0) __asan_unpoison_memory_region((addr), (unsigned long)(size)); } while (0)
+#else
+#  define FTL_ALLOC_POISON(addr, size) ((void)0)
+#  define FTL_ALLOC_UNPOISON(addr, size) ((void)0)
+#endif
+
 // FTL allocator: size-class slabs for small blocks, reserved arena for slab
 // storage, direct OS mappings for large blocks. Single-threaded by design:
 // no locks, no atomics, no hidden thread-local state.
@@ -37,7 +55,7 @@
 // set HeapConfig::LargeCache to false. owns/usable_size require a live pointer
 // allocated by the same Heap.
 //
-// realloc(pointer, old_size, new_size) trusts old_size only as a copy length:
+// realloc(pointer, oldSize, newSize) trusts oldSize only as a copy length:
 // it is clamped to the block capacity. Pass 0 when the old size is unknown.
 // realloc(pointer, 0) frees and returns nullptr.
 
@@ -371,14 +389,14 @@ public:
         return pointer;
     }
 
-    [[nodiscard]] void* realloc(void* pointer, Size new_size) noexcept {
+    [[nodiscard]] void* realloc(void* pointer, Size newSize) noexcept {
 #if FTL_ALLOC_DEBUG
-        return ReallocDebug(pointer, 0, new_size);
+        return ReallocDebug(pointer, 0, newSize);
 #else
         if (pointer == nullptr) {
-            return alloc(new_size);
+            return alloc(newSize);
         }
-        if (new_size == 0) {
+        if (newSize == 0) {
             dealloc(pointer);
             return nullptr;
         }
@@ -386,23 +404,23 @@ public:
         if (address - State_.SmallBase < State_.SmallExtent) {
             const detail::Segment* segment = reinterpret_cast<const detail::Segment*>(
                 address & ~State_.SegmentMask);
-            if (new_size <= static_cast<Size>(segment->BlockSize)) {
+            if (newSize <= static_cast<Size>(segment->BlockSize)) {
                 return pointer;
             }
         }
-        return ReallocSlow(pointer, 0, new_size);
+        return ReallocSlow(pointer, 0, newSize);
 #endif
     }
 
-    [[nodiscard]] void* realloc(void* pointer, Size old_size,
-                                Size new_size) noexcept {
+    [[nodiscard]] void* realloc(void* pointer, Size oldSize,
+                                Size newSize) noexcept {
 #if FTL_ALLOC_DEBUG
-        return ReallocDebug(pointer, old_size, new_size);
+        return ReallocDebug(pointer, oldSize, newSize);
 #else
         if (pointer == nullptr) {
-            return alloc(new_size);
+            return alloc(newSize);
         }
-        if (new_size == 0) {
+        if (newSize == 0) {
             dealloc(pointer);
             return nullptr;
         }
@@ -410,22 +428,22 @@ public:
         if (address - State_.SmallBase < State_.SmallExtent) {
             const detail::Segment* segment = reinterpret_cast<const detail::Segment*>(
                 address & ~State_.SegmentMask);
-            if (new_size <= static_cast<Size>(segment->BlockSize)) {
+            if (newSize <= static_cast<Size>(segment->BlockSize)) {
                 return pointer;
             }
         }
-        return ReallocSlow(pointer, old_size, new_size);
+        return ReallocSlow(pointer, oldSize, newSize);
 #endif
     }
 
-    [[nodiscard]] void* realloc_in_place(void* pointer, Size new_size) noexcept {
+    [[nodiscard]] void* realloc_in_place(void* pointer, Size newSize) noexcept {
 #if FTL_ALLOC_DEBUG
-        return ReallocInPlaceDebug(pointer, new_size);
+        return ReallocInPlaceDebug(pointer, newSize);
 #else
         if (pointer == nullptr) {
-            return new_size != 0 ? alloc(new_size) : nullptr;
+            return newSize != 0 ? alloc(newSize) : nullptr;
         }
-        if (new_size == 0) {
+        if (newSize == 0) {
             dealloc(pointer);
             return nullptr;
         }
@@ -433,11 +451,11 @@ public:
         if (address - State_.SmallBase < State_.SmallExtent) {
             const detail::Segment* segment = reinterpret_cast<const detail::Segment*>(
                 address & ~State_.SegmentMask);
-            if (new_size <= static_cast<Size>(segment->BlockSize)) {
+            if (newSize <= static_cast<Size>(segment->BlockSize)) {
                 return pointer;
             }
         }
-        return ReallocInPlaceSlow(pointer, new_size);
+        return ReallocInPlaceSlow(pointer, newSize);
 #endif
     }
 
@@ -544,8 +562,8 @@ private:
     bool AddArena() noexcept;
     void* AllocLarge(Size size, Size alignment) noexcept;
     void DeallocLarge(void* pointer) noexcept;
-    void* ReallocSlow(void* pointer, Size old_size, Size new_size) noexcept;
-    void* ReallocInPlaceSlow(void* pointer, Size new_size) noexcept;
+    void* ReallocSlow(void* pointer, Size oldSize, Size newSize) noexcept;
+    void* ReallocInPlaceSlow(void* pointer, Size newSize) noexcept;
     [[nodiscard]] bool IsSmallSlow(const void* pointer) const noexcept;
     [[nodiscard]] Size LargeUsableSize(const void* pointer) const noexcept;
     [[nodiscard]] bool LargeOwns(const void* pointer) const noexcept;
@@ -555,8 +573,8 @@ private:
     void* AllocDebug(Size size, Size alignment) noexcept;
     void* PrepareDebug(void* block, Uint32 cls, Size requested) noexcept;
     void DeallocDebug(void* pointer) noexcept;
-    void* ReallocDebug(void* pointer, Size old_size, Size new_size) noexcept;
-    void* ReallocInPlaceDebug(void* pointer, Size new_size) noexcept;
+    void* ReallocDebug(void* pointer, Size oldSize, Size newSize) noexcept;
+    void* ReallocInPlaceDebug(void* pointer, Size newSize) noexcept;
     [[nodiscard]] Size UsableSizeDebug(const void* pointer) const noexcept;
     [[nodiscard]] bool ValidateDebug() const noexcept;
     void ReportLeaksDebug() const noexcept;
@@ -609,18 +627,18 @@ inline Heap& DefaultHeap() noexcept {
     return detail::DefaultHeap().alloc_zeroed(size, alignment);
 }
 
-[[nodiscard]] inline void* realloc(void* pointer, Size new_size) noexcept {
-    return detail::DefaultHeap().realloc(pointer, new_size);
+[[nodiscard]] inline void* realloc(void* pointer, Size newSize) noexcept {
+    return detail::DefaultHeap().realloc(pointer, newSize);
 }
 
-[[nodiscard]] inline void* realloc(void* pointer, Size old_size,
-                                  Size new_size) noexcept {
-    return detail::DefaultHeap().realloc(pointer, old_size, new_size);
+[[nodiscard]] inline void* realloc(void* pointer, Size oldSize,
+                                  Size newSize) noexcept {
+    return detail::DefaultHeap().realloc(pointer, oldSize, newSize);
 }
 
 [[nodiscard]] inline void* realloc_in_place(void* pointer,
-                                            Size new_size) noexcept {
-    return detail::DefaultHeap().realloc_in_place(pointer, new_size);
+                                            Size newSize) noexcept {
+    return detail::DefaultHeap().realloc_in_place(pointer, newSize);
 }
 
 inline void dealloc(void* pointer) noexcept {
