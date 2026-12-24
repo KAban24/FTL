@@ -571,7 +571,7 @@ inline SocketError OsShutdown(NativeSocket handle, ShutdownMode mode,
 inline SocketError OsSetNonBlocking(NativeSocket handle, bool enabled,
                              i32* outSystem) noexcept {
     u_long mode = enabled ? 1ul : 0ul;
-    if (::ioctlsocket(handle, FIONBIO, &mode) == 0) {
+    if (::ioctlsocket(handle, static_cast<long>(FIONBIO), &mode) == 0) {
         SetSystemError(outSystem, 0);
         return SocketError::None;
     }
@@ -1303,7 +1303,7 @@ inline SocketError OsSetNonBlocking(NativeSocket handle, bool enabled,
 #if defined(FTL_SOCKET_LWIP)
     int mode = enabled ? 1 : 0;
     for (;;) {
-        if (::ioctlsocket(handle, FIONBIO, &mode) == 0) {
+        if (::ioctlsocket(handle, static_cast<long>(FIONBIO), &mode) == 0) {
             SetSystemError(outSystem, 0);
             return SocketError::None;
         }

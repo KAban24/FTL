@@ -122,7 +122,11 @@ void TestReactorBackend(const char* name) {
     CHECK(ElapsedMs(start) >= 5);
 
     int pipeFds[2] = {-1, -1};
+    #if defined(_WIN32)
+    CHECK(::_pipe(pipeFds, 4096, _O_BINARY) == 0);
+#else
     CHECK(::pipe(pipeFds) == 0);
+#endif
     CHECK(reactor.Add(pipeFds[0], Interest::Readable, ReactorToken(100)) ==
           ReactorError::None);
     CHECK(reactor.Add(pipeFds[0], Interest::Readable, ReactorToken(101)) ==
@@ -131,24 +135,36 @@ void TestReactorBackend(const char* name) {
           ReactorError::None);
 
     const char byte = 'x';
-    CHECK(::write(pipeFds[1], &byte, 1) == 1);
+    CHECK(#if defined(_WIN32)
+    ::_write(
+#else
+    ::write(pipeFds[1], &byte, 1) == 1);
     result = WaitWithRetry(reactor, output, 200);
     CHECK(result.error == ReactorError::None);
     CHECK(result.value.Count == 1);
     CHECK(result.value[0].Token.UserData == 100);
     CHECK(HasEvent(result.value[0].Ready, EventMask::Readable));
     char received = 0;
-    CHECK(::read(pipeFds[0], &received, 1) == 1);
+    CHECK(#if defined(_WIN32)
+    ::_read(
+#else
+    ::read(pipeFds[0], &received, 1) == 1);
     CHECK(received == byte);
 
     CHECK(reactor.Modify(pipeFds[0], Interest::Readable, ReactorToken(200)) ==
           ReactorError::None);
-    CHECK(::write(pipeFds[1], &byte, 1) == 1);
+    CHECK(#if defined(_WIN32)
+    ::_write(
+#else
+    ::write(pipeFds[1], &byte, 1) == 1);
     result = WaitWithRetry(reactor, output, 200);
     CHECK(result.error == ReactorError::None);
     CHECK(result.value.Count == 1);
     CHECK(result.value[0].Token.UserData == 200);
-    CHECK(::read(pipeFds[0], &received, 1) == 1);
+    CHECK(#if defined(_WIN32)
+    ::_read(
+#else
+    ::read(pipeFds[0], &received, 1) == 1);
 
     CHECK(reactor.Wake() == ReactorError::None);
     result = WaitWithRetry(reactor, output, 200);
@@ -159,8 +175,14 @@ void TestReactorBackend(const char* name) {
     CHECK(reactor.Remove(pipeFds[0]) == ReactorError::None);
     CHECK(reactor.Remove(pipeFds[0]) != ReactorError::None);
     CHECK(reactor.Close() == ReactorError::None);
-    CHECK(::close(pipeFds[0]) == 0);
-    CHECK(::close(pipeFds[1]) == 0);
+    CHECK(#if defined(_WIN32)
+    ::_close(pipeFds
+#else
+    ::close(pipeFds[0]) == 0);
+    CHECK(#if defined(_WIN32)
+    ::_close(pipeFds
+#else
+    ::close(pipeFds[1]) == 0);
     std::printf("[ OK ] reactor %s (%s)\n", name, Backend::Name());
 }
 

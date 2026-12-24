@@ -171,7 +171,8 @@ inline constexpr ReactorError MapErrno(int code) noexcept {
     if (code == ftl::sys::EAGAIN || code == ftl::sys::EWOULDBLOCK) {
 #else
     if (code == ftl::sys::EAGAIN) {
-#endif
+#else
+    if (code == ftl::sys::EAGAIN) {
         return ReactorError::WouldBlock;
     }
     if (code == ftl::sys::EINVAL) {
@@ -196,6 +197,8 @@ inline constexpr ReactorError MapErrno(int code) noexcept {
     if (code == ftl::sys::ENOSYS || code == ftl::sys::EOPNOTSUPP) {
 #else
     if (code == ftl::sys::ENOSYS) {
+#else
+    if (code == ftl::sys::ENOSYS) {
 #endif
         return ReactorError::NotSupported;
     }
@@ -208,6 +211,9 @@ inline constexpr ReactorError MapErrno(int code) noexcept {
     if (code == ftl::sys::EBUSY || code == ftl::sys::EMFILE ||
 #if !defined(_WIN32)
         code == ftl::sys::ENFILE) {
+#else
+        code == ftl::sys::EMFILE) {
+#endif
 #else
         code == ftl::sys::EMFILE) {
 #endif
@@ -302,7 +308,11 @@ public:
             if (r == -ftl::sys::EINTR) {
                 continue;
             }
+            #if !defined(_WIN32)
             if (r == -ftl::sys::EAGAIN || r == -ftl::sys::EWOULDBLOCK) {
+#else
+            if (r == -ftl::sys::EAGAIN) {
+#endif
                 return ReactorError::None;
             }
             if (r < 0) {
@@ -328,7 +338,11 @@ public:
             if (r == -ftl::sys::EINTR) {
                 continue;
             }
+            #if !defined(_WIN32)
             if (r == -ftl::sys::EAGAIN || r == -ftl::sys::EWOULDBLOCK) {
+#else
+            if (r == -ftl::sys::EAGAIN) {
+#endif
                 return ReactorError::None;
             }
             return MapErrno(static_cast<int>(-r));
@@ -1194,7 +1208,11 @@ private:
             if (r == -ftl::sys::EINTR) {
                 continue;
             }
+            #if !defined(_WIN32)
             if (r == -ftl::sys::EAGAIN || r == -ftl::sys::EWOULDBLOCK) {
+#else
+            if (r == -ftl::sys::EAGAIN) {
+#endif
                 return ReactorError::None;
             }
             if (r < 0) {
@@ -1217,7 +1235,11 @@ private:
             if (r == -ftl::sys::EINTR) {
                 continue;
             }
+            #if !defined(_WIN32)
             if (r == -ftl::sys::EAGAIN || r == -ftl::sys::EWOULDBLOCK) {
+#else
+            if (r == -ftl::sys::EAGAIN) {
+#endif
                 return ReactorError::None;
             }
             if (r < 0) {
@@ -2005,7 +2027,11 @@ public:
             if (r == -ftl::sys::EINTR) {
                 continue;
             }
+            #if !defined(_WIN32)
             if (r == -ftl::sys::EAGAIN || r == -ftl::sys::EWOULDBLOCK) {
+#else
+            if (r == -ftl::sys::EAGAIN) {
+#endif
                 return ReactorError::None;
             }
             if (r < 0) {
@@ -2511,7 +2537,11 @@ private:
             if (r == -ftl::sys::EINTR) {
                 continue;
             }
+            #if !defined(_WIN32)
             if (r == -ftl::sys::EAGAIN || r == -ftl::sys::EWOULDBLOCK) {
+#else
+            if (r == -ftl::sys::EAGAIN) {
+#endif
                 return ReactorError::None;
             }
             if (r < 0) {

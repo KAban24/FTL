@@ -5,6 +5,12 @@
 #include <stdlib.h>
 #include <signal.h>
 #include <limits.h>
+#if defined(_WIN32)
+#  include <stdlib.h>
+#  ifndef PATH_MAX
+#    define PATH_MAX _MAX_PATH
+#  endif
+#endif
 
 using namespace ftl::net;
 using ftl::fs::File;
@@ -424,7 +430,8 @@ ResolveStatus ResolveStaticPath(const ServerContext& context, const char* target
     }
     ftl::sys::Errno() = 0;
     char resolved[PATH_MAX];
-    if (::realpath(candidate, resolved) == nullptr) {
+    #if defined(_WIN32)
+    if (_fullpath(resolved, candidate, PATH_MAX) == nullptr) {
         if (ftl::sys::Errno() == ftl::sys::EACCES ||
             ftl::sys::Errno() == ftl::sys::EPERM) {
             return ResolveStatus::Forbidden;
@@ -457,7 +464,8 @@ ResolveStatus ResolveStaticPath(const ServerContext& context, const char* target
         }
         ftl::sys::Errno() = 0;
         char indexResolved[PATH_MAX];
-        if (::realpath(indexCandidate, indexResolved) == nullptr) {
+        #if defined(_WIN32)
+        if (_fullpath(indexResolved, indexCandidate, PATH_MAX) == nullptr) {
             return ResolveStatus::NotFound;
         }
         if (!IsContainedPath(context.Root, indexResolved)) {
@@ -1629,7 +1637,8 @@ int main(int argc, char** argv) {
     static ServerContext context{};
     char canonicalRoot[PATH_MAX];
     ftl::sys::Errno() = 0;
-    if (::realpath(rootInput, canonicalRoot) == nullptr) {
+    #if defined(_WIN32)
+    if (_fullpath(canonicalRoot, rootInput, PATH_MAX) == nullptr) {
         ftl::print("error", "cannot resolve root", rootInput);
         return 1;
     }
