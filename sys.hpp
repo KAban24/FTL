@@ -331,6 +331,8 @@ inline constexpr int AtFdcwd = -100;
 inline constexpr int ErrRange = ftl::sys::ERANGE;
 
 #if defined(_WIN32)
+extern "C" int* _errno(void) noexcept;
+inline int& Errno() noexcept { return *_errno(); }
 #else
 #  if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
       defined(__OpenBSD__) || defined(__DragonFly__)

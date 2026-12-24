@@ -1410,7 +1410,7 @@ Result<Size> posix::GetRandom(void* buffer, Size length) noexcept {
     while (filled < length) {
         const ssize_t got = ::read(descriptor, out + filled, length - filled);
         if (got < 0) {
-            if (errno == ::ftl::sys::EINTR) {
+            if (::ftl::sys::Errno() == ::ftl::sys::EINTR) {
                 continue;
             }
             const Error error = MapErrnoCommon(::ftl::sys::Errno());
@@ -1711,8 +1711,9 @@ NativeStatus win32::BCryptGenRandomBytes(void* buffer, Size length) noexcept {
             return NativeStatus{Error::NotSupported,
                                 static_cast<Int64>(::GetLastError())};
         }
-        const RtlGenRandomFn generator =
-            reinterpret_cast<RtlGenRandomFn>(proc);
+        RtlGenRandomFn generator = nullptr;
+        void* rawProc = reinterpret_cast<void*>(proc);
+        __builtin_memcpy(&generator, &rawProc, sizeof(generator));
         if (generator(out + offset, static_cast<ULONG>(chunk)) == 0) {
             return NativeStatus{Error::IoError,
                                 static_cast<Int64>(::GetLastError())};
