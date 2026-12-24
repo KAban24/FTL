@@ -208,7 +208,11 @@ inline constexpr ReactorError MapErrno(int code) noexcept {
     if (code == ftl::sys::EINTR) {
         return ReactorError::Interrupted;
     }
+    #if !defined(_WIN32)
     if (code == ftl::sys::EAGAIN || code == ftl::sys::EWOULDBLOCK) {
+#else
+    if (code == ftl::sys::EAGAIN) {
+#endif
         return ReactorError::WouldBlock;
     }
     if (code == ftl::sys::EINVAL) {
@@ -229,7 +233,11 @@ inline constexpr ReactorError MapErrno(int code) noexcept {
     if (code == ftl::sys::EPERM || code == ftl::sys::EACCES) {
         return ReactorError::PermissionDenied;
     }
+    #if !defined(_WIN32)
     if (code == ftl::sys::ENOSYS || code == ftl::sys::EOPNOTSUPP) {
+#else
+    if (code == ftl::sys::ENOSYS) {
+#endif
         return ReactorError::NotSupported;
     }
     if (code == ftl::sys::ETIMEDOUT || code == 62) {
@@ -239,7 +247,11 @@ inline constexpr ReactorError MapErrno(int code) noexcept {
         return ReactorError::BrokenPipe;
     }
     if (code == ftl::sys::EBUSY || code == ftl::sys::EMFILE ||
+#if !defined(_WIN32)
         code == ftl::sys::ENFILE) {
+#else
+        code == ftl::sys::EMFILE) {
+#endif
         return ReactorError::Busy;
     }
     if (code == ftl::sys::EOVERFLOW) {
@@ -529,6 +541,7 @@ public:
     }
 
     Result<ReadyEvents> Wait(ftl::span<Event> out, i32 timeoutMs) noexcept {
+        (void)timeoutMs;
         if (!Valid_) {
             return reactor_detail::MakeWaitError(
                 reactor_detail::Inactive(LastError_));
@@ -767,6 +780,7 @@ public:
     }
 
     Result<ReadyEvents> Wait(ftl::span<Event> out, i32 timeoutMs) noexcept {
+        (void)timeoutMs;
         if (!Valid_) {
             return reactor_detail::MakeWaitError(
                 reactor_detail::Inactive(LastError_));
@@ -1027,6 +1041,7 @@ public:
     }
 
     Result<ReadyEvents> Wait(ftl::span<Event> out, i32 timeoutMs) noexcept {
+        (void)timeoutMs;
         if (UsingFallback_) {
             return Fallback_.Wait(out, timeoutMs);
         }
@@ -1388,6 +1403,7 @@ public:
     }
 
     Result<ReadyEvents> Wait(ftl::span<Event> out, i32 timeoutMs) noexcept {
+        (void)timeoutMs;
 #if FTL_REACTOR_BSD
         if (!Valid_) {
             return reactor_detail::MakeWaitError(
@@ -1909,6 +1925,7 @@ public:
     }
 
     Result<ReadyEvents> Wait(ftl::span<Event> out, i32 timeoutMs) noexcept {
+        (void)timeoutMs;
         if (UsingFallback_) {
             return Fallback_.Wait(out, timeoutMs);
         }
