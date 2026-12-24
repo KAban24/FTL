@@ -585,14 +585,14 @@ public:
     decltype(auto) WithLock(Fn&& fn) noexcept {
         FTL_SF_DEBUG_BYPASS();
         ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
-        return ftl::Forward<Fn>(fn)(data_);
+        return ftl::Forward<Fn>(fn)(storage);
     }
 
     template <typename Fn>
     decltype(auto) WithLock(Fn&& fn) const noexcept {
         FTL_SF_DEBUG_BYPASS();
         ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
-        return ftl::Forward<Fn>(fn)(data_);
+        return ftl::Forward<Fn>(fn)(storage);
     }
 
     template <typename Fn>
@@ -613,7 +613,7 @@ public:
         }
         ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex,
                                                     ::ftl::mt::adopt_lock);
-        ftl::Forward<Fn>(fn)(data_);
+        ftl::Forward<Fn>(fn)(storage);
         return true;
     }
 
@@ -623,7 +623,7 @@ public:
         FTL_SF_DEBUG_BYPASS();
         ::ftl::mt::LockGuard<::ftl::mt::Mutex> guard(mutex);
         CheckInvariant();
-        ::ftl::sf::Vector<T> snapshot = data_;
+        ::ftl::sf::Vector<T> snapshot = storage;
 #ifndef NDEBUG
         snapshot.DebugDetachOwner();
 #endif

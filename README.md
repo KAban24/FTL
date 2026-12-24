@@ -1,18 +1,16 @@
-FreellFTL — Free Low-Level Freestanding Template Library (v0.6.0)
-
-# FTL — Freestanding Template Library
+# FreellFTL — Free Low-Level Freestanding Template Library (v0.6.0)
 
 [![CI](https://github.com/KAban24/FTL/actions/workflows/ci.yml/badge.svg)](https://github.com/KAban24/FTL/actions/workflows/ci.yml)
 [![Docs — GitHub Pages](https://img.shields.io/badge/docs-GitHub%20Pages-9ccc65?style=flat-square)](https://kaban24.github.io/FTL/)
 [![License — Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square)](#)
-[![Beta](https://img.shields.io/badge/status-beta%20v0.5.2--beta-orange?style=flat-square)](#status-and-limitations)
+[![Beta](https://img.shields.io/badge/status-beta%20v0.6.0--beta-orange?style=flat-square)](#status-and-limitations)
 
 **Documentation: [kaban24.github.io/FTL](https://kaban24.github.io/FTL/)** — 92-page bilingual EN/RU manual (API, benchmarks, 3D lab, roadmap, community, Telegram DM [@kaban2402](https://t.me/kaban2402)).
 
 **C++20 low-level runtime, safety framework, highload networking and engine tooling — without STL, CRT, exceptions, RTTI or virtual dispatch in library and application code.**
 
-`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.5.2-beta** · Linux x86-64 usermode verified
+`C++20` · `-fno-exceptions -fno-rtti` · header-first · `Apache-2.0` · **v0.6.0-beta** · Linux x86-64 usermode verified
 
 FTL is a self-contained C++20 library for systems, network services, real-time/embedded and engine-adjacent code. It has **two release paths**:
 
