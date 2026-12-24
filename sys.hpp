@@ -425,7 +425,7 @@ inline constexpr int EOVERFLOW = 132;
 inline constexpr int ErrRange = ftl::sys::ERANGE;
 
 #if defined(_WIN32)
-extern "C" int* _errno(void);
+extern "C" __declspec(dllimport) int* _errno(void);
 inline int& Errno() noexcept { return *_errno(); }
 #else
 #  if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || \

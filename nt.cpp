@@ -1806,6 +1806,8 @@ Uint64 CurrentProcessId() noexcept {
 #endif
 }
 
+#pragma push_macro("Yield")
+#undef Yield
 void Yield() noexcept {
 #if FTL_NT_LINUX
     (void)linux_sys::RawSchedYield();
@@ -1968,7 +1970,7 @@ Result<Size> GetRandomBytes(void* buffer, Size bytes) noexcept {
     if (!status.IsOk()) {
         return Result<Size>(status.error);
     }
-    return Result<Size>(bytes);
+    return Result<Size>(static_cast<Size&&>(bytes));
 #elif FTL_NT_POSIX
     return posix::GetRandom(buffer, bytes);
 #else
