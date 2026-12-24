@@ -328,10 +328,104 @@ inline constexpr int OpenTruncate = 0x200;
 inline constexpr int OpenAppend = 0x400;
 inline constexpr int OpenCloseOnExec = 0x80000;
 inline constexpr int AtFdcwd = -100;
+#if defined(_WIN32)
+#  ifdef EPERM
+#    undef EPERM
+#  endif
+#  ifdef ENOENT
+#    undef ENOENT
+#  endif
+#  ifdef EINTR
+#    undef EINTR
+#  endif
+#  ifdef EIO
+#    undef EIO
+#  endif
+#  ifdef EACCES
+#    undef EACCES
+#  endif
+#  ifdef EEXIST
+#    undef EEXIST
+#  endif
+#  ifdef ENOMEM
+#    undef ENOMEM
+#  endif
+#  ifdef EINVAL
+#    undef EINVAL
+#  endif
+#  ifdef EBADF
+#    undef EBADF
+#  endif
+#  ifdef EBUSY
+#    undef EBUSY
+#  endif
+#  ifdef EPIPE
+#    undef EPIPE
+#  endif
+#  ifdef ERANGE
+#    undef ERANGE
+#  endif
+#  ifdef ENOSYS
+#    undef ENOSYS
+#  endif
+#  ifdef EISDIR
+#    undef EISDIR
+#  endif
+#  ifdef ENOTDIR
+#    undef ENOTDIR
+#  endif
+#  ifdef ENOSPC
+#    undef ENOSPC
+#  endif
+#  ifdef EMFILE
+#    undef EMFILE
+#  endif
+#  ifdef ENAMETOOLONG
+#    undef ENAMETOOLONG
+#  endif
+#  ifdef EROFS
+#    undef EROFS
+#  endif
+#  ifdef EXDEV
+#    undef EXDEV
+#  endif
+#  ifdef EAGAIN
+#    undef EAGAIN
+#  endif
+#  ifdef ETIMEDOUT
+#    undef ETIMEDOUT
+#  endif
+#  ifdef EOVERFLOW
+#    undef EOVERFLOW
+#  endif
+inline constexpr int EPERM = 1;
+inline constexpr int ENOENT = 2;
+inline constexpr int EINTR = 4;
+inline constexpr int EIO = 5;
+inline constexpr int EACCES = 13;
+inline constexpr int EEXIST = 17;
+inline constexpr int ENOMEM = 12;
+inline constexpr int EINVAL = 22;
+inline constexpr int EBADF = 9;
+inline constexpr int EBUSY = 16;
+inline constexpr int EPIPE = 32;
+inline constexpr int ERANGE = 34;
+inline constexpr int ENOSYS = 40;
+inline constexpr int EISDIR = 21;
+inline constexpr int ENOTDIR = 20;
+inline constexpr int ENOSPC = 28;
+inline constexpr int EMFILE = 24;
+inline constexpr int ENAMETOOLONG = 38;
+inline constexpr int EROFS = 30;
+inline constexpr int EXDEV = 18;
+inline constexpr int EAGAIN = 11;
+inline constexpr int ETIMEDOUT = 138;
+inline constexpr int EOVERFLOW = 132;
+#endif
 inline constexpr int ErrRange = ftl::sys::ERANGE;
 
 #if defined(_WIN32)
-extern "C" int* _errno(void) noexcept;
+extern "C" int* _errno(void);
 inline int& Errno() noexcept { return *_errno(); }
 #else
 #  if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
