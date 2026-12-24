@@ -114,11 +114,16 @@ inline long RawSyscall(long number, long a0 = 0, long a1 = 0, long a2 = 0,
                      : "memory", "cc");
     return x0;
 }
-#else
+#elif !defined(_WIN32)
 extern "C" long syscall(long number, ...) noexcept;
 inline long RawSyscall(long number, long a0 = 0, long a1 = 0, long a2 = 0,
                        long a3 = 0, long a4 = 0, long a5 = 0) noexcept {
     return syscall(number, a0, a1, a2, a3, a4, a5);
+}
+#else
+inline long RawSyscall(long, long = 0, long = 0, long = 0,
+                       long = 0, long = 0, long = 0) noexcept {
+    return -40;
 }
 #endif
 

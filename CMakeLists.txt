@@ -100,6 +100,9 @@ add_library(ftl_core STATIC
 )
 target_include_directories(ftl_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ftl_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+    target_link_libraries(ftl_core PUBLIC synchronization bcrypt)
+endif()
 ftl_apply_strict_options(ftl_core)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(ftl_core PUBLIC -ffunction-sections -fdata-sections)
@@ -125,6 +128,9 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/reactor.cpp)
 endif()
 target_include_directories(ftl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ftl PUBLIC ftl_core Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+    target_link_libraries(ftl PUBLIC ws2_32)
+endif()
 if(SF_SAFETY_LEVEL_UPPER STREQUAL "AUTO")
     target_compile_definitions(ftl PUBLIC
         "SF_SAFETY_LEVEL=$<$<CONFIG:Debug>:SF_SAFETY_LEVEL_HARD>$<$<NOT:$<CONFIG:Debug>>:SF_SAFETY_LEVEL_MEDIUM>")
@@ -259,15 +265,17 @@ if(FTL_BUILD_TESTS)
             $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-fno-unwind-tables>)
         add_test(NAME freestanding_probe COMMAND freestanding_probe)
     endif()
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tools/platform_matrix.sh)
-        add_test(NAME platform_matrix_test
-                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tools/platform_matrix.sh)
-    endif()
-    add_test(NAME no_stl_audit
-             COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tests/audit_no_stl.sh)
-    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/audit_core_no_sf.sh)
-        add_test(NAME core_no_sf_audit
-                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tests/audit_core_no_sf.sh)
+    if(UNIX)
+        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tools/platform_matrix.sh)
+            add_test(NAME platform_matrix_test
+                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tools/platform_matrix.sh)
+        endif()
+        add_test(NAME no_stl_audit
+                 COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tests/audit_no_stl.sh)
+        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/audit_core_no_sf.sh)
+            add_test(NAME core_no_sf_audit
+                     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/Tests/audit_core_no_sf.sh)
+        endif()
     endif()
 endif()
 
