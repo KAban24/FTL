@@ -86,42 +86,70 @@ bool IsValidAdvice(MemoryAdvice advice) noexcept {
 }
 
 [[maybe_unused]] Error MapErrnoCommon(int errorNumber) noexcept {
+    constexpr int kIntr = ::ftl::sys::EINTR;
+    constexpr int kAgain = ::ftl::sys::EAGAIN;
+    constexpr int kNoEnt = ::ftl::sys::ENOENT;
+    constexpr int kAcces = ::ftl::sys::EACCES;
+    constexpr int kPerm = ::ftl::sys::EPERM;
+    constexpr int kExist = ::ftl::sys::EEXIST;
+    constexpr int kNoMem = ::ftl::sys::ENOMEM;
+    constexpr int kInval = ::ftl::sys::EINVAL;
+    constexpr int kBadf = ::ftl::sys::EBADF;
+    constexpr int kBusy = ::ftl::sys::EBUSY;
+    constexpr int kPipe = ::ftl::sys::EPIPE;
+    constexpr int kTimedOut = ::ftl::sys::ETIMEDOUT;
+    constexpr int kOverflow = ::ftl::sys::EOVERFLOW;
+    constexpr int kRange = ::ftl::sys::ERANGE;
+    constexpr int kNoSys = ::ftl::sys::ENOSYS;
+    constexpr int kIo = ::ftl::sys::EIO;
+#if !defined(_WIN32)
+    constexpr int kSrch = ::ftl::sys::ESRCH;
+    constexpr int kChild = ::ftl::sys::ECHILD;
+    constexpr int kFault = ::ftl::sys::EFAULT;
+    constexpr int kOpNotSupp = ::ftl::sys::EOPNOTSUPP;
+#endif
     switch (errorNumber) {
         case 0:
             return Error::None;
-        case ::ftl::sys::EINTR:
+        case kIntr:
             return Error::Interrupted;
-        case ::ftl::sys::EAGAIN:
+        case kAgain:
             return Error::WouldBlock;
-        case ::ftl::sys::ENOENT:
-        case ::ftl::sys::ESRCH:
-        case ::ftl::sys::ECHILD:
+        case kNoEnt:
+#if !defined(_WIN32)
+        case kSrch:
+        case kChild:
+#endif
             return Error::NotFound;
-        case ::ftl::sys::EACCES:
-        case ::ftl::sys::EPERM:
+        case kAcces:
+        case kPerm:
             return Error::PermissionDenied;
-        case ::ftl::sys::EEXIST:
+        case kExist:
             return Error::AlreadyExists;
-        case ::ftl::sys::ENOMEM:
+        case kNoMem:
             return Error::OutOfMemory;
-        case ::ftl::sys::EINVAL:
-        case ::ftl::sys::EFAULT:
+        case kInval:
+#if !defined(_WIN32)
+        case kFault:
+#endif
             return Error::InvalidArgument;
-        case ::ftl::sys::EBADF:
+        case kBadf:
             return Error::Closed;
-        case ::ftl::sys::EBUSY:
+        case kBusy:
             return Error::Busy;
-        case ::ftl::sys::EPIPE:
+        case kPipe:
             return Error::BrokenPipe;
-        case ::ftl::sys::ETIMEDOUT:
+        case kTimedOut:
             return Error::TimedOut;
-        case ::ftl::sys::EOVERFLOW:
-        case ::ftl::sys::ERANGE:
+        case kOverflow:
+        case kRange:
             return Error::Overflow;
-        case ::ftl::sys::ENOSYS:
-        case ::ftl::sys::EOPNOTSUPP:
+        case kNoSys:
+#if !defined(_WIN32)
+        case kOpNotSupp:
+#endif
             return Error::NotSupported;
-        case ::ftl::sys::EIO:
+        case kIo:
             return Error::IoError;
         default:
             return Error::Unknown;
