@@ -425,7 +425,11 @@ inline constexpr int EOVERFLOW = 132;
 inline constexpr int ErrRange = ftl::sys::ERANGE;
 
 #if defined(_WIN32)
+#  if defined(_MSC_VER) && defined(_MT) && !defined(_DLL)
+extern "C" int* _errno(void);
+#  else
 extern "C" __declspec(dllimport) int* _errno(void);
+#  endif
 inline int& Errno() noexcept { return *_errno(); }
 #else
 #  if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
@@ -752,7 +756,11 @@ inline const char* Getenv(const char* name) noexcept {
 
 [[noreturn]] inline void AbortProcess() noexcept {
 #if defined(__GNUC__) || defined(__clang__)
+#if defined(_MSC_VER)
+    __fastfail(1);
+#else
     __builtin_trap();
+#endif
 #else
     for (;;) {
     }
