@@ -8,7 +8,12 @@
 #include <cstring>
 #include <thread>
 #include <type_traits>
-#include <unistd.h>
+#if defined(_WIN32)
+#  include <io.h>
+#  include <fcntl.h>
+#else
+#  include <unistd.h>
+#endif
 #include <utility>
 #include <vector>
 
@@ -125,7 +130,11 @@ void TestReactorBackend(const char* name) {
     #if defined(_WIN32)
     CHECK(::_pipe(pipeFds, 4096, _O_BINARY) == 0);
 #else
+#if defined(_WIN32)
+    CHECK(::_pipe(pipeFds, 4096, _O_BINARY) == 0);
+#else
     CHECK(::pipe(pipeFds) == 0);
+#endif
 #endif
     CHECK(reactor.Add(pipeFds[0], Interest::Readable, ReactorToken(100)) ==
           ReactorError::None);
